@@ -20,7 +20,7 @@ Known limits:
 
 - The two Samurai Shodowns miss vblanks in attract mode and run slow there, `sams64_2` by about 12%.
 - Frames of about 100 ms while a game starts.
-- Beast Busters aims by stick, D-pad or mouse. No light gun has been tried.
+- Beast Busters aims by stick, D-pad or mouse. No light gun has been tried, and the core's border for a Sinden gun has no OSD line here yet.
 - No network play between cabinets.
 
 ## Using it

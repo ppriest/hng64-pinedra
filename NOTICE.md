@@ -14,7 +14,7 @@ which stay under them:
 
 The `PROVENANCE.md` files beside the sources say what was changed.
 
-No game data is included. The games are SNK's.
+No game data is included. The games are SNK's, and so are the title screens in `docs/titles/`, which are screenshots.
 
 ## BSD 3-Clause
 

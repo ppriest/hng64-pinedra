@@ -17,4 +17,4 @@ for m in re.finditer(r"^OP\(\s*0x([0-9a-f]{2}),\s*(\w+)\s*\)\s*\{", s, re.M):
     body = re.sub(r'\bm_ip\b', 'ip_', s[m.end():k - 1]).replace('(this->*s_GetEA[ModRM])()', 'EA(ModRM)')
     out.append(f"op_{op:02x}: {{ {body} }}{' SEGS_CHANGED;' if op in SEGS else ''}{' CODE_CHANGED;' if op in CODE else ''}{' ATTENTION;' if op in (0x17, 0x8e) else ''} goto next;\n")
 def label(op): return "prefix_" + {0x26: "ds1", 0x2e: "ps", 0x36: "ss", 0x3e: "ds0"}[op] if op in (0x26, 0x2e, 0x36, 0x3e) else f"op_{op:02x}" if op in fast else "slow"
-Path(sys.argv[1]).write_text("#ifdef FAST_TABLE\n" + ",\n".join(", ".join(f"&&{label(o)}" for o in range(b, b + 8)) for b in range(0, 256, 8)) + "\n#else\n" + "".join(out) + "#endif\n", newline="\n")
+open(sys.argv[1], "w", newline="\n").write("#ifdef FAST_TABLE\n" + ",\n".join(", ".join(f"&&{label(o)}" for o in range(b, b + 8)) for b in range(0, 256, 8)) + "\n#else\n" + "".join(out) + "#endif\n")
