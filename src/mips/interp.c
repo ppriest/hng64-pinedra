@@ -462,3 +462,10 @@ void mips_step(mips_t *s) {
     }
     if (rt) s->r[rt] = v;
 }
+
+bool mips_clocks;
+int mips_step_cost(mips_t *s) {
+    if (!mips_clocks) { mips_step(s); return 1; }
+    uint32_t i = mips_fetch(s, s->pc), pc = s->pc; int n = mips_cost(i); mips_step(s);
+    return n + (mips_likely(i) && s->pc == pc + 8);     // annulled
+}

@@ -59,7 +59,7 @@ void replay_open(replay_t *r, const char *win, const char *roms) {
     mips_reset(s);
     s->ram = words(load(win, "ram0.bin", MIPS_RAM_SIZE), MIPS_RAM_SIZE); s->prg = words(load(roms, "prg.bin", MIPS_PRG_SIZE), MIPS_PRG_SIZE); s->bios = words(load(roms, "bios.bin", MIPS_BIOS_SIZE), MIPS_BIOS_SIZE);
     r->board = malloc(sizeof *r->board); r->known = calloc(1u << 26, 1); if (!r->board || !r->known) exit(1);
-    machine_init(r->board, s, 50000000); machine_reset(r->board);
+    machine_init(r->board, s, 50000000, calloc(1, 0x200000)); machine_reset(r->board);
     s->io_read = replay_read; s->io_write = replay_write; s->skip_reads = replay_skip; s->count = count; s->host = r;
     state(win, "state0.txt", s);
     for (int i = 0; i < TLB_ENTRIES; i++) mips_tlb_map(s, i);

@@ -1,0 +1,13 @@
+# Beast Busters - Second Nightmare's pad (src/port/input.c, LAYOUT): Pinedra's button, then the game's name for it, in Pinedra Collection's format
+A       Trigger
+B       Pump
+X       Bomb
+Y       Pause
+L       -
+R       -
+Select  Coin
+Start   Start
+L2      -
+R2      -
+L3      -
+R3      -

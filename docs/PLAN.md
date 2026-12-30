@@ -1,7 +1,7 @@
 # Hyper NeoGeo 64 on the MiSTer: the CPUs and sound on the ARM, the 3D in the FPGA
 
-Status: **approved; phase 0's code is written, equal to MAME's, and passes G1 and G2 on the board. Phase 1 waits for approval.** Results are under
-[Phase 0](#phase-0-results).
+Status: **approved. Phases 0 and 1 pass their gates. Phase 3 is under way: all seven sets boot on the board.** Phase 2 is under way in the core's
+repository. Results: [phase 0](#phase-0-results), [phase 1](#phase-1-results), [phase 3](#phase-3-results).
 
 Tags: **[M]** measured for this plan (`tools/survey.py`, `tools/survey_report.py`, `tools/census.py`; MAME 0.289; all seven sets,
 frames 1500-6000 from power-on, attract and scripted play), **[H]** from the Arcade-HyperNG64_MiSTer docs or its fit report
@@ -27,7 +27,7 @@ frames 1500-6000 from power-on, attract and scripted play), **[H]** from the Arc
 | Question | Decision |
 |---|---|
 | The L7A1045 sound DSP: ARM or FPGA? | ARM. It is sound hardware; the FPGA is the fallback |
-| VR4300 clock: the board's 100 MHz or MAME's 50 MHz? | 100 MHz, with 50 MHz as a switch for checks |
+| VR4300 clock: the board's 100 MHz or MAME's 50 MHz? | 100 MHz, always. `hng64 -c 50` is MAME's 50 MHz, for checks |
 | A 3D frame that is late: hold the game or hold the picture? | The picture stays one frame longer. Only at two frames behind does the game wait |
 | Own recompiler or a port of Mupen64Plus's? | Own; Mupen64Plus's is the fallback |
 
@@ -93,7 +93,8 @@ Lines of 528 after the vblank interrupt, play, right to about 3 lines **[M]**:
 - **When the 3D is late**, the last finished picture stays on for another frame. The ARM may be one 3D frame ahead; at two it waits at the
   vblank, and the game slows as with today's "Auto". Phase 4 is to make this rare enough not to be seen.
 - Interrupt 3 is raised in emulated time, as MAME does, and is no longer held.
-- No frame of delay is added. The 3D is shown one frame behind MAME, as now **[H]**.
+- **One frame of delay is added, 16 ms**, which the plan first ruled out: the games' work in the vblank takes longer on the ARM than the vblank lasts, and the top of the picture was drawn
+  before it arrived ([INTERFACE.md](INTERFACE.md)). The 3D is shown one frame behind the 2D, as before **[H]**.
 
 ### Cost
 
@@ -160,7 +161,7 @@ upper half is only the sign; the TLB as a fixed table, with a slow path when it 
 - Plan: a fast V53A core with direct memory access, at 16 MHz as decided for the sound server; the L7A1045 in NEON; both in this program, with the mailbox in memory
   and output to `/dev/MrAudio`. The same steps took Gradius IV's 68000 sound board from 56.7% to 9.7% of CPU 1 **[B]**. Target: gate G2.
 - **The L7A1045 is taken as sound hardware, so on the ARM.** If G2 fails, its mixer can go into the FPGA's free space instead.
-- The I/O MCU's program runs in an interpreter, a few percent of CPU 1 **[E]**.
+- The I/O MCU's program runs in an interpreter, on CPU 0 with the VR4300: the game waits for its answers.
 
 ## What the FPGA loses, and what the space buys
 
@@ -353,6 +354,81 @@ the heaviest 10 s at real speed **[M]**.
 
 Left out of the random check: REP, HLT, flags loaded with the trap bit, undefined opcodes, and memory operands that are registers. MAME's function does those.
 
+## Phase 1 results
+
+One program has the VR4300, its board, the I/O MCU and the sound board in one order of time (`src/machine/system.c`), and sends the video through the ring
+(`src/host/`) into a model of the core (`bench/core_model.c`).
+
+| Check | Result |
+|---|---|
+| **The gate**: all seven sets beside MAME from power-on, 5,400 frames each, start-up, attract and scripted play (`tools/ref.py`, `bench/check_run.sh`) | Every device write and read of the VR4300 in MAME's order, the writes with MAME's value: 77 M writes, 89 M reads; 294,297 interrupts at MAME's instructions. PC with the interpreter, ARM build with the recompiler under qemu |
+| The ring, in the same runs | The model has what the game's writes give one by one: the 2D at every picture line, the 3D's memory at each of 182,407 uploads, the sprite list and the 3D's registers at every vblank |
+| By itself, only the inputs from MAME (`bench/free_run.sh`): 5,400 frames at 100 MHz, 2,600 at 50 | All seven sets boot and play. The model's tile memory equals the game's at every vblank |
+| Phase 0's checks on the changed code | 31 of 31 windows with the interpreter, 62 of 62 runs with the recompiler; 800,000 random cases of the VR4300's recompiler and 160,000 of the V33's |
+| I/O MCU against MAME's trace (`bench/check_mcu.cpp`) | All seven sets, 2,400 frames |
+| Start animation (`bench/test_splash.c`) | 71 pictures from the core's memories, tiles and registers are the ones drawn. 7.0 s, a picture a vblank; not with `PND_SPLASH=0` |
+
+- **Taken from MAME in the gate's runs, and counted**: the instruction at which an interrupt is taken (MAME's come up to 12 clocks earlier than here), the clock at each
+  interrupt (1 off at most, 48 in `sams64` and `sams64_2`), the clock chip's time, and `buriki`'s 3,311 reads of Count, its random seed (1 off at most).
+- The sound CPU's answers in the mailbox are MAME's in 7,708 of 7,762 reads, with the V53A at MAME's 32 MHz; the other 54 are `xrally`'s, from frame 5,057, and are
+  taken from MAME. The port has the V53A at 16 MHz, where many answers come later.
+- **The main CPU can run 4 ms ahead of the sound CPU**: in steps of 30 us, 1 ms and 4 ms the sets make the same uploads, and sound commands that differ by a few.
+- At 100 MHz `sams64` and `sams64_2` make fewer uploads than at 50. In their first 2,700 frames the pictures were as many, and the packets 2% fewer and 31% more: the lists
+  are fuller.
+- `bbust2` could boot with dead inputs at 100 MHz. [MAME_KLUDGES.md](MAME_KLUDGES.md) has the cause and the change.
+
+Not done here: the display list and sprite RAM as marked memory.
+
+## Phase 3 results
+
+The program is `src/port/`, the core the branch's `84e5f17`, the ARM at 800 MHz with CPU 0 to the game alone (`bench/tour_on_board.sh`).
+
+| Gate | Result |
+|---|---|
+| All seven sets boot and play | All boot and show their 2D and 3D. Coin and start by keyboard work in all; a match or race was reached in `fatfurwa`, `bbust2`, `roadedge`, `sams64`, `buriki`, not yet in `sams64_2` and `xrally`. Pads: coin, start, A and Pause in `fatfurwa`, by a virtual pad through MiSTer's mapping (`bench/pad_on_board.py`) |
+| Start animation | Once a core load, not with `PND_SPLASH=0` |
+| **G3**: vblank to fence, p99.9 | 0.17-0.24 ms with the ring in step, before the change below. Since then a fence behind a picture waits for its vblank on purpose, so the port measures the core's answer to its `VBLANK`: 0.22-0.24 ms at p99.9 in `fatfurwa`. The other sets have not been measured since |
+
+Time of a frame on CPU 0, 40 to 80 s from the load, start-up included, before the change below:
+
+| Set | p50 | p95 | p99 | Longest | Sound, of CPU 1 | Vblanks with the 3D late |
+|---|---|---|---|---|---|---|
+| `bbust2` | 7.17 ms | 11.61 | 21.82 | 113 | 23.4% | 16 |
+| `buriki` | 7.98 | 10.03 | 29.06 | 213 | 21.9% | 0 |
+| `fatfurwa` | 10.66 | 12.23 | 21.76 | 111 | 21.9% | 1 |
+| `roadedge` | 7.14 | 10.65 | 30.30 | 120 | 17.8% | 0 |
+| `sams64` | 6.28 | 15.43 | 21.37 | 121 | 17.4% | 0 |
+| `sams64_2` | 6.25 | 16.33 | 23.70 | 182 | 17.5% | 0 |
+| `xrally` | 6.91 | 8.61 | 29.77 | 98 | 20.7% | 0 |
+
+- **A picture is shown one vblank after the game's frame, whole**, in the Samurai Shodowns two ([INTERFACE.md](INTERFACE.md)). It costs 16 ms, there 32, between a button and the picture.
+- **A picture shown again gets its splits again.** Before, Pause and every frame that took too long showed `fatfurwa`'s lower layers over the whole picture. On the board two shots of a pause
+  2 s apart are equal, and the background is right. After its start-up 1 of 2,328 frames of `fatfurwa` took longer than a vblank.
+- **`fatfurwa`'s screens before a match**: lines of an older picture, because a layer on its side took the core longer than a line. Gone with the core's `919ece3`: 0 lines not drawn in
+  4,392 pictures (41 to 63 in a picture before).
+- **Lines not drawn, attract mode**: 0 in `roadedge`, `buriki` and `fatfurwa` with the core's `8183158`, 48 s each at 15 kHz, and in `roadedge` and `fatfurwa` at 31 kHz. `roadedge`'s canyon scenes
+  after "SNK PRESENTS" had 114,376 with `919ece3` and 10,128 with `3440bae`. The other sets had 0 with `919ece3` and have not run on `8183158`.
+- **15 kHz on HDMI**: MiSTer's scaler wove the two fields, so what moved had teeth. The user chose its bob mode for 15 kHz; `8183158` sets it, 31 kHz stays progressive and has no teeth. **Bob has not
+  been seen on a screen**: a screenshot is the scaler's memory, where the fields are still woven, and cannot show it. On a 15 kHz screen the picture has not been looked at either.
+- **The Samurai Shodowns lose vblanks in their attract mode**: `sams64_2` 284 and `sams64` 110 in 2,000 frames, so they run about 12% and 5% slow. A frame takes 15.4 and 14.8 ms of 16.2 on
+  average there, long and short ones in turn. `sams64_2`'s sound was as long before this change (6,352 steps in 2,745 frames, 6,382 since), so the loss is older. `fatfurwa` loses none.
+- Pictures that came too late to be shown, 48 s with the start: `sams64` 103 and `sams64_2` 298 of 2,928, `fatfurwa` 48.
+- `bbust2` crashed in two of five runs: an event of the sound board ran past the end of its 8 ms step, and the mixer then added samples in front of its
+  buffer. Fixed in `snd_run` (`src/sound/port.cpp`); five of five runs without it since.
+
+- **All seven sets on the core's `c8d05a1`** (seed 5), 45 s each at 15 kHz: 0 lines not drawn, 3 begun late in `roadedge` and none elsewhere, 0 vblanks with the 3D late.
+- **The core on Pinedra's framework, `11061e2`** (seed 1; every clock met but the SDRAM reads, -1.918 ns, HDMI by 0.002 ns). All seven sets, 45 s each (`fatfurwa` 35 s and 300 s): 0 lines not drawn,
+  9 begun late in `roadedge` and none elsewhere, 0 vblanks with the 3D late, 0 lines of HDMI's picture not written. The Samurai Shodowns run as on `c8d05a1`, runs in turn: vblanks missed `sams64` 211 and 213
+  against 199 and 214, `sams64_2` 457 and 468 against 443 and 452, of 2,745 frames.
+- **OSD lines, overlay and Service Mode on that core**: Beast Busters' lines chosen by keys arrive in the option word at the bits `PND_OSD_MAP` names, "Service Mode" opens the game's test menu, F9 takes the overlay away.
+  How the OSD, HDMI and the analog output look on a screen has not been judged. A virtual pad played `fatfurwa` into a fight.
+- **MiSTer's own screenshot is noise on this framework** (its section 21). `bench/shot_on_board.py` reads the core's HDMI buffer. A copy that takes longer than two vblanks, as it does while a game runs, can be cut.
+- `fatfurwa` on `c8d05a1` for 1,758,665 frames in one run: 142 vblanks missed, 0 with the 3D late, 1,115 lines begun late, 51 not drawn, ended by a signal with 0.
+- **Beast Busters' guns** on the board, by a virtual pad and mouse through MiSTer: the sight goes where the stick points (tilts of 40 and 80 of 127, both ways), stays when it is let go,
+  and follows the mouse. The game uses the whole range, 0x80 the middle. This pad's D-pad did not get through MiSTer's mapping, and players 2 and 3 are tested on the PC only. No light gun has been tried.
+
+Open: frames of 100 ms and more at start-up; about 25 dry sound steps at the start of `bbust2` and `fatfurwa`.
+
 ## Using both CPUs and the memory
 
 From VF4 FT's record, `E:\Pinedra\vf4ft-sound\docs\performance.md`, measured on the board there. Not repeated here.
@@ -374,14 +450,14 @@ From VF4 FT's record, `E:\Pinedra\vf4ft-sound\docs\performance.md`, measured on 
 | The recompiler misses G1 on floating-point code | Measured first; native C for the top functions; then `new_dynarec` |
 | VFP results differ from the VR4300's (denormals, rounding modes, conversions) | Compared with MAME by register; slow path where they differ |
 | The V53A core misses G2 | L7A1045 mixer in the FPGA |
-| 100 MHz changes behaviour MAME's 50 MHz hides | The switch to 50 MHz; compare in play |
+| 100 MHz changes behaviour MAME's 50 MHz hides | `hng64 -c 50`; compare in play |
 | Uploads late because Linux wakes the game late | CPU 0 as an isolated partition: vblank to fence 0.52 ms p99.9 under load, 2-11 ms without it **[B]** |
 | Step A does not close timing at 100 MHz | The slow versions were timing fixes in a full FPGA; fall back to running them beside the others, then F |
-| **SpinalVoodoo has no licence** (triangle setup, span walker) | Asked of its author **[H]**. No release with it unanswered |
+| SpinalVoodoo's licence (triangle setup, span walker) is CERN-OHL-W-2.0, beside GPL 3 code in the core | Its author allows the use, by the core's repository. Whether GPL 3 allows the combination is not settled |
 
 ## Not measured
 
-- On the board: the I/O MCU's instruction rate.
+- On the board: the I/O MCU's share of CPU 0.
 - What `xrally`'s and `bbust2`'s full frames do.
 - Boot: the survey starts at frame 1500.
 - How often play is as heavy as the captured 3D frames, and what the real board does when its 3D is late.

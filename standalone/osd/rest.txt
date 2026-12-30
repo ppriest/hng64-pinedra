@@ -1,0 +1,23 @@
+# The core's own lines behind the game's: docs/osd_rest.txt of the core's 8061931. Without the two lines for Pinedra Collection, whose games
+# have them from there and "Reset" ("Reset and close OSD" stays): a program's text has 927 characters
+P1,Video;
+H0P1-;
+H0H5P1O[7],Aspect ratio,Original,Full screen;
+H0H5P1-;
+H0P1O[2:1],Analog video,Auto,31 kHz (480p),15 kHz;
+H0P1O[4:3],15 kHz lines,Auto,Interlaced,Progressive;
+H0P1-;
+H0P1O[12:8],CRT left/right,0,+2,+4,+6,+8,+10,+12,+14,+16,+18,+20,+22,+24,+26,+28,+30,-32,-30,-28,-26,-24,-22,-20,-18,-16,-14,-12,-10,-8,-6,-4,-2;
+H0P1O[17:13],CRT up/down,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;
+H0P1O[19:18],CRT flicker filter,Off,Light,Full;
+-;
+O[65],Flip Screen,Off,On;
+H5O[70:69],Crop,Off,432 lines,360 lines;
+H5O[75:73],Crop offset,0,+4,+8,+12,-16,-12,-8,-4;
+H5O[72:71],Crop offset +,0,1,2,3;
+-;
+R[0],Reset and close OSD;
+J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;
+jn,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;
+v,0;
+V,v0.2.0;

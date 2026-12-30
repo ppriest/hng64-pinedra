@@ -1,0 +1,8 @@
+# The name a menu entry loads the core under|MAME's name of the set, also the folder of its ROM images in roms/ and of its buttons.txt in ports/
+Samurai Shodown 64|sams64
+Samurai Shodown 64 - Warriors Rage|sams64_2
+Fatal Fury - Wild Ambition|fatfurwa
+Buriki One|buriki
+Roads Edge|roadedge
+Xtreme Rally|xrally
+Beast Busters - Second Nightmare|bbust2

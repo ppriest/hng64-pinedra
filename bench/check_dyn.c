@@ -25,6 +25,8 @@ static void feed(replay_t *r, uint32_t i) {             // the value MAME's MFC0
     uint32_t v = r->fed[r->fed_at++]; r->cpu.r[i >> 16 & 31] = (uint64_t)(int32_t)v; if ((i >> 11 & 31) == CP0_CAUSE) r->cpu.cp0[CP0_CAUSE] = v;
 }
 
+static void run_all(mips_t *s, int32_t n) { while (n > 0) { dyn_run(s, n); int32_t k = mips_ran(s); if (k <= 0) break; n -= k; } }   // the board ends a run when something comes due
+
 static int window(const char *win, const char *roms, uint32_t chunk) {
     static replay_t a, b;
     uint8_t *ram = dyn_alloc_ram(); dyn_init(); memcpy(dyn_idle, game_idle, sizeof game_idle);
@@ -36,7 +38,7 @@ static int window(const char *win, const char *roms, uint32_t chunk) {
         uint32_t stop = a.irq_at < a.nirq ? a.irq[a.irq_at] : a.insns, from = s->pc, n = 0, fed = 0;
         mips_set_fcr31(s, s->fcr31);
         while (n < chunk && at + n < stop && !fed && !s->stop) { uint32_t i = mips_fetch(s, s->pc); mips_step(s); n++; if (is_fed(i)) fed = i; }    // up to a read that has to be fed
-        mips_set_fcr31(&b.cpu, b.cpu.fcr31); dyn_run(&b.cpu, (int32_t)n); at += n;
+        mips_set_fcr31(&b.cpu, b.cpu.fcr31); run_all(&b.cpu, (int32_t)n); at += n;
         if (fed) { feed(&a, fed); feed(&b, fed); }
         if (differ(s, &b.cpu, false) || a.io_at != b.io_at || a.fail || b.fail || b.cpu.stop) {
             fprintf(stderr, "DIVERGENCE in the %u instructions from %08X, up to %u %s\n", n, from, at, b.cpu.stop ? b.cpu.stop : "");
@@ -118,6 +120,12 @@ static uint32_t *pa, *pb; static uint8_t sa[SHADOW_ALL] __attribute__((aligned(6
 
 static uint32_t far_at, far_code[8], far_new;           // a function on another page, if far_at; its first instruction becomes far_new half way
 static void both(uint32_t at, uint32_t v) { memcpy(ra + at, &v, 4); if (memcmp(rb + at, &v, 4)) memcpy(rb + at, &v, 4); }
+// the interpreter for that many clocks or instructions. False: it came to an instruction that is not modelled, or by ERET to an odd address, and *n is what it did
+static bool plain(mips_t *s, int32_t *n) {
+    int32_t left = *n; bool ok = true;
+    while (left > 0) { if (mips_irq_pending(s)) mips_take_irq(s); if (s->pc & 3) { ok = false; break; } left -= mips_step_cost(s); if (s->stop) { ok = false; break; } }
+    *n -= left; return ok;
+}
 static bool fails(const uint32_t *code, uint32_t at, uint32_t n, uint32_t h, bool all) {
     for (uint32_t i = 0; i < N; i++) { uint32_t be = code[i]; memcpy(ra + at + 4 * i, &be, 4); if (memcmp(rb + at + 4 * i, &be, 4)) memcpy(rb + at + 4 * i, &be, 4); }
     for (uint32_t i = 1; i < 4; i++) both(at - 4 * i, 0);
@@ -126,16 +134,23 @@ static bool fails(const uint32_t *code, uint32_t at, uint32_t n, uint32_t h, boo
     static uint8_t marks[SHADOW_SIZE / 64];
     if (init.shadow) { a.shadow = sa; b.shadow = sb; memset(sa + SHADOW_SIZE, 0, sizeof marks); memset(marks, 0, sizeof marks); memcpy(sb, sa, sizeof sb); }
     dyn_mark_devices(at & ~31u, 4 * N + 32, devices); mips_set_fcr31(&a, init.fcr31);
-    uint32_t half = n - n / 2;
-    for (uint32_t i = 0; i < n; i++) { if (far_at && i == half) memcpy(ra + far_at, &far_new, 4); if (mips_irq_pending(&a)) mips_take_irq(&a); if (a.pc & 3) { n = i; break; } mips_step(&a); if (a.stop) n = i + 1; }        // an instruction that is not modelled ends it, and ERET to an odd address
-    dyn_tiles_taken(&b); mips_set_fcr31(&b, init.fcr31); if (half > n) half = n;
-    dyn_run(&b, (int32_t)half); bool unseen = false;     // a page with marks and without its bit
-    if (b.shadow) {
-        for (uint32_t i = 0; i < SHADOW_SIZE / 64; i++) unseen |= sb[SHADOW_SIZE + i] != marks[i] && !(b.tile_pages[i >> 11] >> (i >> 6 & 31) & 1);
-        memcpy(marks, sb + SHADOW_SIZE, sizeof marks); dyn_tiles_taken(&b);
+    int32_t half = (int32_t)(n - n / 2), rest = (int32_t)(n / 2); bool unseen = false;      // unseen: a page with marks and without its bit
+    dyn_tiles_taken(&b); mips_set_fcr31(&b, init.fcr31);
+    if (dyn_late) {                                     // the recompiler says how far it went
+        dyn_run(&b, half); half = mips_ran(&b); if (far_at) memcpy(rb + far_at, &far_new, 4);
+        dyn_run(&b, rest); rest = mips_ran(&b); mips_set_fcr31(&a, init.fcr31);
+        int32_t x = half, y = rest; bool ok = plain(&a, &x); if (ok) { if (far_at) memcpy(ra + far_at, &far_new, 4); ok = plain(&a, &y); }
+        if (!ok) { memcpy(ra, rb, MIPS_RAM_SIZE); memcpy(sa, sb, sizeof sa); return false; }
+        if (x != half || y != rest) return true;
+    } else {
+        bool on = plain(&a, &half); if (on) { if (far_at) memcpy(ra + far_at, &far_new, 4); plain(&a, &rest); }
+        mips_set_fcr31(&b, init.fcr31); dyn_run(&b, half);
+        if (b.shadow) {
+            for (uint32_t i = 0; i < SHADOW_SIZE / 64; i++) unseen |= sb[SHADOW_SIZE + i] != marks[i] && !(b.tile_pages[i >> 11] >> (i >> 6 & 31) & 1);
+            memcpy(marks, sb + SHADOW_SIZE, sizeof marks); dyn_tiles_taken(&b);
+        }
+        if (on) { if (far_at) memcpy(rb + far_at, &far_new, 4); dyn_run(&b, rest); }
     }
-    if (far_at && half < n) memcpy(rb + far_at, &far_new, 4);
-    dyn_run(&b, (int32_t)(n - half));
     if (b.shadow) for (uint32_t i = 0; i < SHADOW_SIZE / 64; i++) unseen |= sb[SHADOW_SIZE + i] != marks[i] && !(b.tile_pages[i >> 11] >> (i >> 6 & 31) & 1);
     if (a.stop && b.stop) a.stop = b.stop = 0;
     return unseen || differ(&a, &b, false) || ha != hb || a.stop != b.stop || (a.shadow && memcmp(sa, sb, sizeof sa)) || memcmp(ra + DATA, rb + DATA, SPAN) || (all && memcmp(ra, rb, MIPS_RAM_SIZE));
@@ -156,6 +171,7 @@ static int fuzz(uint32_t cases) {
         if (!(c & 0xff)) {
             // the interrupt handler: one that turns them off, or one that only counts and comes again until the time is up
             static const uint32_t off[] = { 0x3c1a2400, 0x409a6000, 0x42000018 }, again[] = { 0x275a0001, 0x401b6000, 0x409b6000, 0x42000018 }; bool one = rnd() & 1;
+            mips_clocks = rnd() & 1; dyn_late = rnd() % 3 == 0;
             dyn_reset(); for (uint32_t i = 0; i < 4; i++) { uint32_t be = one ? again[i] : i < 3 ? off[i] : 0; memcpy(ra + 0x180 + 4 * i, &be, 4); memcpy(rb + 0x180 + 4 * i, &be, 4); }
         }
         devices = rnd() % 3 == 0; status = !devices && rnd() % 3 == 0 ? 1 + rnd() % 2 : 0;

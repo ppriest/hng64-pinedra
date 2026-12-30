@@ -69,7 +69,8 @@ static void pass(replay_t *r) {
             r->irq_at++; send_tiles(s); mips_set_irq(s, CAUSE_IP2, true); mips_take_irq(s); }
         uint32_t stop = r->irq_at < r->nirq ? r->irq[r->irq_at] : r->insns;
         if (k < r->nfed && r->fed[2 * k] < stop) stop = r->fed[2 * k];      // just after a read that has to be fed
-        dyn_run(s, (int32_t)(stop - at)); at = stop;
+        while (at < stop) { dyn_run(s, (int32_t)(stop - at)); int32_t k = mips_ran(s); if (k <= 0) break; at += (uint32_t)k; }       // the board ends a run when something comes due
+        at = stop;
         if (k < r->nfed && at == r->fed[2 * k]) { uint32_t v = r->fed[2 * k + 1], n = v & 31; k++; if (n) s->r[n] = stub_fed[k - 1]; }
     }
     send_tiles(s); frame_ms[frame_n++][pass_n] = (float)((now() - t0) * 1e3);

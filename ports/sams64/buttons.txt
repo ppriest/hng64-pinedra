@@ -1,0 +1,13 @@
+# Samurai Shodown 64's pad (src/port/input.c, LAYOUT): Pinedra's button, then the game's name for it, in Pinedra Collection's format
+A       Light Slash
+B       Medium Slash
+X       Heavy Slash
+Y       Kick
+L       Pause
+R       -
+Select  Coin
+Start   Start
+L2      -
+R2      -
+L3      -
+R3      -

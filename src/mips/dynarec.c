@@ -29,6 +29,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 enum { CODE_SIZE = 16 << 20, MAX_LEN = 64, MAX_BLOCKS = 65536, FAST_BITS = 13, FAST = 1 << FAST_BITS, FOLD = 11, HASH = 16384, GUARD = 0x10000, SLACK = 0x7000 };
 enum { R12 = 12, LR = 14, PC = 15, BUD = 9, ST = 11 };
@@ -40,7 +43,7 @@ enum { C_EQ, C_NE, C_CS, C_CC, C_MI, C_PL, C_VS, C_VC, C_HI, C_LS, C_GE, C_LT, C
 
 dyn_stats_t dyn_stats; bool dyn_dump;
 
-typedef struct { uint32_t pc, next; uint32_t *entry, *end, *out, *back; uint16_t len; uint8_t wait; bool dead, wide, off; } block_t;   // off: for Status.FR clear; len: instructions; wait: of one round, if it is a wait loop
+typedef struct { uint32_t pc, next; uint32_t *entry, *end, *out, *back; uint16_t len; uint8_t wait; bool dead, wide, off; } block_t;   // off: for Status.FR clear; len: what it takes of the budget; wait: of one round, if it is a wait loop
 typedef struct { uint32_t *site, target, next; bool wide, off; } link_t;
 
 static uint32_t *code, *cp, *cold, *code_start, *cold_start, *leave, *dispatch, *dispatch_wide, *widened, *load, *store, *store_word;
@@ -62,7 +65,8 @@ static void fast_put(uint32_t pc, uint32_t k, block_t *b, uint32_t *entry) {    
 static void fast_clear(void) { for (uint32_t k = 0; k < 4 * FAST; k++) fast[k].pc = nobody(k); }
 static uint8_t page_state[MIPS_RAM_SIZE >> 12];         // 0 plain, 1 translated and protected
 static uint8_t page_hits[MIPS_RAM_SIZE >> 12];          // writes to it while translated
-static uint8_t hinted[MIPS_RAM_SIZE >> 5];              // a bit an instruction: its base has not been RAM
+static uint8_t hinted[(MIPS_RAM_SIZE + MIPS_BIOS_SIZE) >> 5];      // a bit an instruction, of RAM and then of the BIOS: its base has not been RAM
+static inline uint32_t hint_at(uint32_t phys) { return phys - 0x1fc00000 < MIPS_BIOS_SIZE ? phys - 0x1fc00000 + MIPS_RAM_SIZE : phys < MIPS_RAM_SIZE ? phys : ~0u; }
 static bool fpu_off;                                    // Status.FR is clear
 static void (*enter)(mips_t *, uint32_t *);
 
@@ -173,7 +177,7 @@ static uint32_t used[16], tick, pinned;
 static stub_t stubs[MAX_LEN * 4]; static int nstubs;
 static int blen;                                        // what the block takes of the budget; `done`: up to and with an instruction
 static bool wide;                                       // the kind of block
-static uint32_t cur_pc, cur_done; static bool in_slot;  // the instruction being translated; its slot's branch comes before it
+static uint32_t cur_pc, cur_done, cur_more; static bool in_slot;  // the instruction being translated; its slot's branch comes before it. cur_more: what it takes over 1
 
 static const uint8_t pool[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 10 };
 
@@ -441,7 +445,7 @@ static void at_host(uint32_t op, int rt, int a, const regs_t *q, const regs_t *a
 static void memory(uint32_t op, int rs, int rt, uint32_t imm, int steps) {      // steps: what the interpreter does if a pair fails
     bool st = op >= 0x28 && op != 0x31 && op != 0x35 && op != 0x37, fp = op == 0x31 || op == 0x35 || op == 0x39 || op == 0x3d;
     bool pair = op == 0x1a || op == 0x2c || op == 0x22 || op == 0x2a, two = op == 0x37 || op == 0x3f || op == 0x35 || op == 0x3d || op == 0x1a || op == 0x2c;
-    uint32_t phys = cur_pc & 0x1fffffff; bool hint = phys < MIPS_RAM_SIZE && (hinted[phys >> 5] >> (phys >> 2 & 7) & 1);
+    uint32_t phys = hint_at(cur_pc & 0x1fffffff); bool hint = phys != ~0u && (hinted[phys >> 5] >> (phys >> 2 & 7) & 1);
     bool konst = isk(rs), direct = konst && in_ram(g.k[rs] + imm) && in_ram(g.k[rs] + imm + 7) && !((pair || fp) && (g.k[rs] + imm) & 3);
     int b = -1, d = -1, h = -1, hh = -1, at = -1;     // at: the address, if it is looked up here
 
@@ -670,7 +674,7 @@ static void dmult(int a, int b) {
     int x = src(a), y = src(b);
     if (!sgn(a) || !sgn(b)) {                           // a real 64-bit operand: the interpreter's
         int xh = up(a, LR), yh = up(b, R12); dpr(C_AL, CMP, 1, 0, xh, x, ASR, 31); dpr(C_EQ, CMP, 1, 0, yh, y, ASR, 31);
-        stub_t *t = add_stub(S_STEP, cur_pc, (int)cur_done); t->steps = in_slot ? 2 : 1; branch(C_NE, cp);
+        stub_t *t = add_stub(S_STEP, cur_pc, (int)(cur_done - cur_more)); t->steps = in_slot ? 2 : 1; branch(C_NE, cp);
     }
     int l = want(LO), lh = want(UP + LO); mull(0xe0c00090u, l, lh, x, y); put64(LO, l, lh);
     int h = want(HI); movs(h, lh, ASR, 31); set(HI, h);
@@ -680,7 +684,7 @@ static void muldiv(uint32_t i) {
     if (f < 0x1a) { l = want(LO); h = want(HI); mull(f == 0x18 ? 0xe0c00090u : 0xe0800090u, l, h, x, y); set(LO, l); set(HI, h); return; }
     extern void __aeabi_idivmod(void), __aeabi_uidivmod(void);
     stub_t *t = 0;                                      // by zero: the interpreter
-    dpi(C_AL, CMP, 1, 0, y, 0); t = add_stub(S_STEP, cur_pc, (int)cur_done); t->steps = in_slot ? 2 : 1; branch(C_EQ, cp);
+    dpi(C_AL, CMP, 1, 0, y, 0); t = add_stub(S_STEP, cur_pc, (int)(cur_done - cur_more)); t->steps = in_slot ? 2 : 1; branch(C_EQ, cp);
     l = want(LO); h = want(HI);
     w(0xe92d000eu | 1u << 12);                          // push {r1-r3, r12}
     movr(R12, y); movr(0, x); movr(1, R12); call(f == 0x1a ? (uintptr_t)__aeabi_idivmod : (uintptr_t)__aeabi_uidivmod);
@@ -891,7 +895,7 @@ static void wait(mips_t *s, const block_t *b) {
 }
 
 // ---- a wait that is more than a loop of loads (dyn_idle)
-uint32_t dyn_idle[4];
+uint32_t dyn_idle[4]; bool dyn_late;
 static bool idles(uint32_t pc) { return pc && (pc == dyn_idle[0] || pc == dyn_idle[1] || pc == dyn_idle[2] || pc == dyn_idle[3]); }
 
 // ---- a narrow block that jumps to its own start
@@ -921,6 +925,7 @@ static bool idle_rounds(mips_t *s) {
     static uint32_t load[IDLE_LONGEST], store[IDLE_STORES]; uint32_t nload = 0, nstore = 0, head = s->pc, low = head, high = head; bool done = false;
     uint64_t was[32], hi = s->hi, lo = s->lo, used = 0; memcpy(was, s->r, sizeof was);
     nidle_read = 0; idle_device = s->io_read; s->io_read = idle_record;
+    int32_t took = 0;
     for (int32_t n = 1; n <= IDLE_LONGEST && s->budget > 0 && !s->stop; n++) {
         uint32_t i = mips_fetch(s, s->pc), op = i >> 26, f = i & 63; uint64_t wr;
         if ((op >= 0x10 && op < 0x14) || op == 0x2f || op == 0x30 || op == 0x31 || op == 0x34 || op == 0x35 || op >= 0x38) { if (op != 0x3f) break; }
@@ -937,16 +942,16 @@ static bool idle_rounds(mips_t *s) {
                 else { uint32_t k = 0; while (k < nstore && store[k] != a >> 3) k++; if (k == nstore) { if (k == IDLE_STORES) break; store[nstore++] = a >> 3; } }
             } else if (st) break;
         }
-        mips_step(s); s->budget--; dyn_stats.interpreted++;
+        int cost = mips_step_cost(s); s->budget -= cost; took += cost; dyn_stats.interpreted++;
         if (s->pc != head || s->in_slot) continue;
         uint64_t moved = 0; for (int v = 1; v < 32; v++) if (s->r[v] != was[v]) moved |= BIT(v);
         if (moved & used || s->hi != hi || s->lo != lo) continue;
-        uint32_t times = (uint32_t)(s->budget / n), bloom[32] = { 0 }; bool clash = !times || nidle_read > IDLE_READS;
+        uint32_t times = s->budget > 0 ? (uint32_t)(s->budget / took) : 0, bloom[32] = { 0 }; bool clash = !times || nidle_read > IDLE_READS;
         for (uint32_t k = 0; k < nstore; k++) { bloom[store[k] >> 5 & 31] |= 1u << (store[k] & 31); clash |= store[k] >= low >> 3 && store[k] <= high >> 3; }
         for (uint32_t k = 0; k < nload && !clash; k++) if (bloom[load[k] >> 5 & 31] >> (load[k] & 31) & 1) for (uint32_t j = 0; j < nstore; j++) clash |= store[j] == load[k];
         if (clash || (nidle_read && !(s->skip_reads && s->skip_reads(s, idle_read, nidle_read, times)))) break;
         for (int v = 1; v < 32; v++) if (moved >> v & 1) s->r[v] = (uint64_t)(int32_t)((uint32_t)s->r[v] + times * ((uint32_t)s->r[v] - (uint32_t)was[v]));
-        s->budget -= (int32_t)times * n; dyn_stats.waited += times * (uint32_t)n; dyn_stats.idles++; done = true; break;
+        s->budget -= (int32_t)times * took; dyn_stats.waited += times * (uint32_t)took; dyn_stats.idles++; done = true; break;
     }
     s->io_read = idle_device; return done;
 }
@@ -1059,7 +1064,8 @@ static block_t *translate(mips_t *s, uint32_t pc, bool wd) {
     part[np].n = (next - part[np].pc) >> 2; memcpy(parts[nblocks], part, sizeof part);
     block_t *b = &blocks[nblocks]; uint32_t *start = cp;
     uint8_t waits = (uint8_t)wait_loop(pc, in, kind, n);
-    wide = wd; blen = n; regs_clear(); nstubs = 0; in_slot = false;
+    int upto[MAX_LEN + 2]; upto[0] = 0; for (int k = 0; k <= n; k++) upto[k + 1] = upto[k] + (mips_clocks && k < n ? mips_cost(in[k]) : 1);   // what those before k take
+    wide = wd; blen = upto[n]; regs_clear(); nstubs = 0; in_slot = false;
     uint32_t *look = 0;
     if (idles(pc)) { ldr(R12, OFF(idle)); dpi(C_AL, SUB, 1, R12, R12, 1); str(R12, OFF(idle)); look = cp; branch(C_LT, cp); }
     dpi(C_AL, SUB, 1, BUD, BUD, blen);
@@ -1074,34 +1080,34 @@ static block_t *translate(mips_t *s, uint32_t pc, bool wd) {
     if (!wide && !mixed && !waits && loops(pc, in, at, kind, n)) loop_start(in, n);
     bool ended = false;
     for (int k = 0; k < n && !ended; k++) {
-        uint32_t a = at[k], i = in[k]; pinned = 0; cur_pc = a; cur_done = (uint32_t)(k + 1);
+        uint32_t a = at[k], i = in[k]; pinned = 0; cur_pc = a; cur_done = (uint32_t)upto[k + 1]; cur_more = cur_done - (uint32_t)upto[k] - 1;
         if (k + 1 < n && kind[k] == K_NORMAL && pairs(i, in[k + 1])) { memory(i >> 26, RS(i), RT(i), (uint32_t)(int16_t)i, 2); k++; continue; }
         if (k + 2 < n && kind[k] == K_NORMAL && kind[k + 1] == K_JUMP && split(i, in[k + 1], in[k + 2])) { memory(i >> 26, RS(i), RT(i), (uint32_t)(int16_t)i, 3); in[k + 2] = 0; continue; }
         if (kind[k] == K_NORMAL) { normal(i); continue; }
-        if (kind[k] == K_SLOW) { leave_step(&g, a, k, k + 1 < n ? 2 : 1); ended = true; break; }
-        if (kind[k] == K_STATUS) { emit_status(i, a, k + 1); ended = true; break; }
+        if (kind[k] == K_SLOW) { leave_step(&g, a, upto[k], k + 1 < n ? 2 : 1); ended = true; break; }
+        if (kind[k] == K_STATUS) { emit_status(i, a, upto[k + 1]); ended = true; break; }
 
         uint32_t slot = in[k + 1], to = a + 4 + ((uint32_t)(int16_t)i << 2); int op = i >> 26;
         bool clash = writes(slot) & ~1ull & reads(i);
-        cur_pc = a + 4; cur_done = (uint32_t)(k + 2);
+        cur_pc = a + 4; cur_done = (uint32_t)upto[k + 2]; cur_more = cur_done - (uint32_t)upto[k + 1] - 1;
 #define SLOT() do { pinned = 0; in_slot = true; normal(slot); in_slot = false; pinned = 0; } while (0)
-        if (op == 1 && (RT(i) & 16)) { if (RS(i) == 31) { leave_step(&g, a, k, 2); ended = true; break; } putk(31, a + 8); }
+        if (op == 1 && (RT(i) & 16)) { if (RS(i) == 31) { leave_step(&g, a, upto[k], 2); ended = true; break; } putk(31, a + 8); }
         if (kind[k] == K_COND) {
             int c;
             if (clash) {
                 c = cond(i); dpi(C_AL, MOV, 0, 0, 0, 0); dpi(c, MOV, 0, 0, 0, 1); str(0, OFF(cond));
                 SLOT(); ldr(0, OFF(cond)); dpi(C_AL, CMP, 1, 0, 0, 0); c = C_NE;
             } else { SLOT(); c = cond(i); }
-            if (to == pc && !waits && !(op == 1 && RT(i) & 16) && loop_back(c, k + 2)) { k++; continue; }
+            if (to == pc && !waits && !(op == 1 && RT(i) & 16) && loop_back(c, upto[k + 2])) { k++; continue; }
             // waiting only by the wait's own branch: a later one to the same place comes when the wait is over
-            add_stub(S_EXIT, to, k + 2)->steps = waits == k + 2; branch(c, cp); k++; continue;
+            add_stub(S_EXIT, to, upto[k + 2])->steps = waits == k + 2; branch(c, cp); k++; continue;
         }
         if (go[k]) { if (op == 3) putk(31, a + 8); SLOT(); k++; continue; }
         ended = true;
         if (kind[k] == K_LIKELY) {
-            int c = cond(i); add_stub(S_EXIT, a + 8, k + 1); branch(c ^ 1, cp);
-            SLOT(); if (to == pc && loop_back(C_AL, k + 2)) break;
-            regs_t q = g; flush_exit(&q, to, k + 2); jump_to(to, k + 2); break;
+            int c = cond(i); add_stub(S_EXIT, a + 8, upto[k + 1] + mips_clocks); branch(c ^ 1, cp);
+            SLOT(); if (to == pc && loop_back(C_AL, upto[k + 2])) break;
+            regs_t q = g; flush_exit(&q, to, upto[k + 2]); jump_to(to, upto[k + 2]); break;
         }
         if (op == 0) {
             bool link = (i & 63) == 9; int h = -1;
@@ -1113,12 +1119,12 @@ static block_t *translate(mips_t *s, uint32_t pc, bool wd) {
             if (!clash && (g.sign | 1) != BIT(NREG) - 1) { str(src(RS(i)), OFF(cond)); clash = true; }
             if (!clash) { h = src(RS(i)); }
             regs_t q = g;
-            if (wide) { give_back(k + 2); leave_reg(-1, &q); break; }
-            flush_exit(&q, 0, k + 2); give_back(k + 2); leave_reg(h, &q); break;
+            if (wide) { give_back(upto[k + 2]); leave_reg(-1, &q); break; }
+            flush_exit(&q, 0, upto[k + 2]); give_back(upto[k + 2]); leave_reg(h, &q); break;
         }
         if (op == 3) putk(31, a + 8);
         if (op < 4) to = ((a + 4) & 0xf0000000) | (i & 0x3ffffff) << 2;
-        SLOT(); regs_t q = g; flush_exit(&q, to, k + 2); jump_to(to, k + 2);
+        SLOT(); regs_t q = g; flush_exit(&q, to, upto[k + 2]); jump_to(to, upto[k + 2]);
     }
     if (!ended) { regs_t q = g; flush_exit(&q, next, blen); jump_to(next, blen); }
     // what hardly ever runs goes to the other half of the buffer, so that the blocks of a frame are closer together in the caches
@@ -1135,7 +1141,7 @@ static block_t *translate(mips_t *s, uint32_t pc, bool wd) {
     movi(0, pc); branch(C_AL, leave);
     cold = cp; cp = end;
 
-    b->pc = pc; b->entry = start; b->len = (uint16_t)n; b->wait = waits; b->dead = false; b->back = loop_site; b->wide = wide; b->off = fpu_off;
+    b->pc = pc; b->entry = start; b->len = (uint16_t)blen; b->wait = waits; b->dead = false; b->back = loop_site; b->wide = wide; b->off = fpu_off;
     for (uint32_t k = hash[pc >> 2 & (HASH - 1)]; k; k = blocks[k].next) {          // jumps into a dead translation go on to this one
         block_t *o = &blocks[k];
         if (o->pc == pc && o->wide == wide && o->off == fpu_off && o->dead) { *o->entry = 0xea000000u; patch(o->entry, start); cache_clear(o->entry, o->entry + 1); }
@@ -1164,11 +1170,18 @@ static void discard(uint32_t from, uint32_t to) {          // blocks with an ins
         uint32_t f = slot_of(b->pc, b->wide, b->off); for (int i = 0; i < 2; i++, f ^= 1) if (fast[f].entry == b->entry) fast[f].pc = nobody(f);
     }
 }
+// Where it was, for a crash that cannot be repeated: a line of registers, and the code round pc if it is generated
+static void crashed(int sig, const siginfo_t *si, const ucontext_t *u) {
+    const mcontext_t *c = &u->uc_mcontext; const unsigned long *r = &c->arm_r0; uint32_t pc = (uint32_t)c->arm_pc, at = pc - (uint32_t)(uintptr_t)code;
+    dprintf(2, "signal %d at %08lx, pc %08x (code %08x, %s), lr %08lx, sp %08lx, cpsr %08lx, thread %ld\n", sig, (unsigned long)(uintptr_t)si->si_addr, (unsigned)pc, (unsigned)(uintptr_t)code, at < CODE_SIZE ? "in it" : "not in it",
+        c->arm_lr, c->arm_sp, c->arm_cpsr, (long)syscall(SYS_gettid));
+    for (int i = 0; i < 13; i++) dprintf(2, "r%d %08lx%s", i, r[i], i < 12 ? " " : "\n");
+    if (at < CODE_SIZE) for (int i = -12; i < 5; i++) if (at + 4u * (uint32_t)i < CODE_SIZE) dprintf(2, "%08x%s", (unsigned)code[at / 4 + (uint32_t)i], i < 4 ? " " : "\n");
+}
 static void fault(int sig, siginfo_t *si, void *ctx) {  // a write to a translated page
-    (void)ctx;
     uintptr_t off = (uintptr_t)si->si_addr - (uintptr_t)ram_host;
     uint32_t page = (uint32_t)(off >> 12);
-    if (off >= MIPS_RAM_SIZE || !page_state[page]) { signal(sig, SIG_DFL); return; }
+    if (off >= MIPS_RAM_SIZE || !page_state[page]) { crashed(sig, si, ctx); signal(sig, SIG_DFL); return; }
     discard(page << 12, (page + 1) << 12);
     if (page_hits[page] < 255) page_hits[page]++;
     protect(page, false);
@@ -1283,10 +1296,11 @@ static bool is_wide(const mips_t *s) {                  // of a state with all i
 }
 
 void dyn_run(mips_t *s, int32_t n) {
-    dyn_direct(s); s->budget = n; s->sign[0] = s->sign[1] = 0; s->steps = s->hint = s->waiting = s->stale = s->idling = 0; s->idle = 2;
+    dyn_direct(s); s->budget = s->length = n; s->credit = 0; s->sign[0] = s->sign[1] = 0; s->steps = s->hint = s->waiting = s->stale = s->idling = 0; s->idle = 2;
     bool known = false, wd = false;                     // known: wd is right, and if it is false the upper halves may be stale
-    while (s->budget > 0 && !s->stop) {
-        if (s->hint) { uint32_t p = s->hint & 0x1fffffff; s->hint = 0; if (p < MIPS_RAM_SIZE) { hinted[p >> 5] |= (uint8_t)(1 << (p >> 2 & 7)); discard(p, p + 4); dyn_stats.hints++; } }
+    while ((s->budget > 0 || (dyn_late && s->steps)) && !s->stop) {        // steps: a branch may have been half done
+        if (s->credit) { s->budget -= s->credit; s->credit = 0; if (s->budget <= 0 && !s->steps) break; }
+        if (s->hint) { uint32_t p = s->hint & 0x1fffffff; s->hint = 0; uint32_t k = hint_at(p); if (k != ~0u) { hinted[k >> 5] |= (uint8_t)(1 << (k >> 2 & 7)); discard(p, p + 4); dyn_stats.hints++; } }
         if (s->stale) { s->stale = 0; discard(s->pc & 0x1fffffff, (s->pc & 0x1fffffff) + 4); }
         if (!s->steps && mips_irq_pending(s)) mips_take_irq(s);
         fpu_off = !(s->cp0[CP0_STATUS] & SR_FR); s->jumps = fast + (fpu_off ? 2 * FAST : 0);       // fatfurwa changes it in its interrupt handler
@@ -1298,13 +1312,14 @@ void dyn_run(mips_t *s, int32_t n) {
             b = fast_find(s->pc, k); if (!b) { b = find(s->pc, wd); if (!b) b = translate(s, s->pc, wd); }
         }
         if (s->waiting) { s->waiting = 0; if (b && b->wait && !b->dead) { wait(s, b); if (s->budget <= 0) break; } }
+        if (b && s->budget < b->len && dyn_late) { s->credit = b->len - s->budget; s->budget = b->len; }
         if (!b || s->budget < b->len) {
 #ifdef DYN_COUNT
             { extern uint32_t dyn_count[3][65536]; uint32_t i = mips_fetch(s, s->pc), o = i >> 26; int w = b ? 2 : s->steps ? 0 : 1; dyn_count[w][o << 10 | (o == 0 ? i & 63 : o >= 16 && o < 20 ? 512 | (i >> 21 & 15) << 5 | ((i >> 25 & 1) ? i & 31 : 0) : 0)]++; }
 #endif
-            widen(s); mips_step(s); known = false; s->budget--; if (s->steps) s->steps--;
+            widen(s); s->budget -= mips_step_cost(s); known = false; if (s->steps) s->steps--;
             dyn_stats.interpreted++;
-            if (b) while (s->budget > 0 && !s->stop) { if (mips_irq_pending(s)) mips_take_irq(s); mips_step(s); s->budget--; dyn_stats.interpreted++; }     // too little is left for the block
+            if (b) while (s->budget > 0 && !s->stop) { if (mips_irq_pending(s)) mips_take_irq(s); s->budget -= mips_step_cost(s); dyn_stats.interpreted++; }     // too little is left for the block
             dyn_direct(s); continue;
         }
         { uint32_t k = slot_of(s->pc, wd, fpu_off); fast_put(s->pc, k, b, b->entry); }
@@ -1313,6 +1328,7 @@ void dyn_run(mips_t *s, int32_t n) {
         // all signs: still narrow. Else look
         known = !wd && s->sign[0] == ~0u && (s->sign[1] & 3) == 3;
     }
+    s->budget -= s->credit; s->credit = 0;
     widen(s);
 }
 

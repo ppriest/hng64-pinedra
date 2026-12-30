@@ -15,7 +15,8 @@ uint8_t *dyn_alloc_ram(void);           // the RAM has to come from here: at the
 void     dyn_init(void);
 void     dyn_reset(void);               // forget every translation
 void     dyn_mark_devices(uint32_t phys, uint32_t bytes, bool on);     // for checks: as if every access there had found something else than RAM
-void     dyn_run(mips_t *s, int32_t n); // n instructions, taking enabled interrupts
+void     dyn_run(mips_t *s, int32_t n); // for a budget of n, taking enabled interrupts. mips_ran() says how much it was
+extern bool dyn_late;                   // the last block is finished, as MAME does, so a run is up to a block too long; else the end is exact to an instruction
 
 void dyn_direct(mips_t *s);             // at every start, and after what may have changed the TLB
 void dyn_direct_forget(void);

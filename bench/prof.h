@@ -2,12 +2,15 @@
 // Where the time goes on the board: PROF=1 with time_dyn. Samples the host pc 5,000 times a second; bench/prof.py reads the output.
 #pragma once
 #include <signal.h>
+#include <sys/syscall.h>
 #include <ucontext.h>
+#include <unistd.h>
 static uint32_t prof_pc[1 << 17]; static volatile uint32_t prof_n; static volatile bool prof_on; static timer_t prof_timer;
 static void prof_hit(int sig, siginfo_t *si, void *u) { (void)sig; (void)si; if (prof_on && prof_n < 1 << 17) prof_pc[prof_n++] = ((ucontext_t *)u)->uc_mcontext.arm_pc; }
 static void prof_start(void) {
     struct sigaction sa = { .sa_sigaction = prof_hit, .sa_flags = SA_SIGINFO | SA_RESTART }; sigaction(SIGPROF, &sa, 0);
-    struct sigevent e = { .sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGPROF }; timer_create(CLOCK_MONOTONIC, &e, &prof_timer);
+    struct sigevent e = { .sigev_notify = SIGEV_THREAD_ID, .sigev_signo = SIGPROF }; e._sigev_un._tid = (int)syscall(SYS_gettid);     // this thread's alone
+    timer_create(CLOCK_MONOTONIC, &e, &prof_timer);
     struct itimerspec t = { { 0, 200000 }, { 0, 200000 } }; timer_settime(prof_timer, 0, &t, 0);
 }
 static int prof_cmp(const void *a, const void *b) { uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b; return x < y ? -1 : x > y; }

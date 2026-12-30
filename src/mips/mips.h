@@ -49,7 +49,8 @@ struct mips {
     uint32_t tile_pages[SHADOW_SIZE >> 17];     // a bit for every 4 KB of it that may have marks. Whoever clears them calls dyn_tiles_taken
 
     // the recompiler's
-    int32_t  budget;                    // instructions left. A callback that makes something due earlier lowers it
+    int32_t  budget;                    // left to run: instructions, or MAME's clocks with mips_clocks. A callback that makes something due earlier uses mips_stop
+    int32_t  length, credit;            // what the run was given; what of the budget is only lent, so that a block can finish
     uint32_t steps, hint, waiting, stale;   // instructions to interpret next; a load or store to look at again; at the start of a wait loop;
                                         // the block at pc is not the code there now
     int32_t  idle; uint32_t idling;     // arrivals at a dyn_idle address before it is looked at; it is to be looked at
@@ -63,6 +64,18 @@ struct mips {
 
     const char *stop;                   // set when the program does something not modelled
 };
+
+// What MAME counts for an instruction: one clock but for these. An annulled delay slot counts too
+static inline int mips_cost(uint32_t i) {
+    if (i >> 26 == 0) switch (i & 63) { case 0x18: case 0x19: return 3; case 0x1a: case 0x1b: return 35; case 0x1c: case 0x1d: return 7; case 0x1e: case 0x1f: return 67; default: return 1; }
+    if (i >> 22 == 0x100) return (i >> 11 & 31) == CP0_COUNT ? 3 : (i >> 11 & 31) == CP0_CAUSE ? 2 : 1;     // Count: 2 are meant, but its recompiler counts one twice
+    return 1;
+}
+static inline bool mips_likely(uint32_t i) { return (i >> 28 == 5) || (i >> 26 == 1 && (i & 0xc0000) == 0 && i >> 17 & 1) || (i >> 21 == 0x228 && i >> 17 & 1); }
+extern bool mips_clocks;                            // the budget is in these clocks, not in instructions. Set it before anything is translated
+int      mips_step_cost(mips_t *s);                 // one instruction, no interrupt check: what it takes of the budget
+static inline int32_t mips_ran(const mips_t *s) { return s->length + s->credit - s->budget; }
+static inline void mips_stop(mips_t *s) { int32_t left = s->budget - s->credit; if (left > 0) { s->length -= left; s->budget -= left; } }    // for a callback: the run ends as soon as it can
 
 bool     mips_init(mips_t *s);                      // allocates the page table; the memories and callbacks are the caller's
 void     mips_reset(mips_t *s);

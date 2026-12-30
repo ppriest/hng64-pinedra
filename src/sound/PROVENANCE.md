@@ -26,4 +26,7 @@ Copied from MiSTer_ArcadeSoundServer `1bfb985`, `src/hng64/` and `src/common/`.
 | `nec_dyn.inc` | New, GPL-3.0-or-later. The V33 recompiler, behind `m_dyn` on ARM. `nec_space` has the window it reads through and marks for translated code; `step_ref` is one round of MAME's loop |
 | `l7a1045.h`, `l7a1045.cpp` | A second mixer behind `m_fast`; `finish`; `m_later` |
 | `l7a1045_neon.inc` | New, GPL-3.0-or-later. That mixer for up to eight voices side by side |
+| `resample.c`, `resample.h` | From Gradius IV (`gradius4-pinedra/src/sound/`); the clipping of its input is NEON |
+| `thread.c`, `thread.h` | After Gradius IV's `sound.c`: the board on its own thread, to `/dev/MrAudio` |
+| `port.cpp`, `port.h` | New, GPL-3.0-or-later |
 | `board.h`, `board.cpp` | `set_fast`; `finish` at the end of a run; the RAM comes from `nec_space::share` where it can; `ram_changed` |
