@@ -453,7 +453,7 @@ From VF4 FT's record, `E:\Pinedra\vf4ft-sound\docs\performance.md`, measured on 
 | 100 MHz changes behaviour MAME's 50 MHz hides | `hng64 -c 50`; compare in play |
 | Uploads late because Linux wakes the game late | CPU 0 as an isolated partition: vblank to fence 0.52 ms p99.9 under load, 2-11 ms without it **[B]** |
 | Step A does not close timing at 100 MHz | The slow versions were timing fixes in a full FPGA; fall back to running them beside the others, then F |
-| SpinalVoodoo's licence (triangle setup, span walker) is CERN-OHL-W-2.0, beside GPL 3 code in the core | Its author allows the use, by the core's repository. Whether GPL 3 allows the combination is not settled |
+| SpinalVoodoo's licence (triangle setup, span walker) is CERN-OHL-W-2.0, beside GPL 3 code in the core | Settled: its author says the combination is fine |
 
 ## Not measured
 
