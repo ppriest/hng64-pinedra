@@ -14,5 +14,5 @@ for f in src/io/iomcu src/io/tlcs870/*.cpp; do f=${f%.cpp}; $X -std=gnu++17 -O2 
 $C $F -Isrc/splash -Wno-double-promotion -c -o $O/gl.o src/splash/gl.c || touch $O/failed
 wait; [ -e $O/failed ] && exit 1
 for t in ${*:-check_run}; do S=bench/$t.c; [ $t = hng64 ] && S=src/port/main.c; $C $F -Isrc/splash -c -o $O/$t.main $S || exit 1       # hng64: the port itself, on Linux
-    P=; [ $t = hng64 ] && { $C $F -Isrc/splash -Wno-double-promotion -c -o $O/$t.play src/splash/play.c || exit 1; $C $F -c -o $O/$t.overlay src/port/overlay.c || exit 1; P="$O/$t.play $O/$t.overlay"; }
+    P=; [ $t = hng64 ] && { $C $F -Isrc/splash -Wno-double-promotion -c -o $O/$t.play src/splash/play.c || exit 1; $C $F -c -o $O/$t.overlay src/port/overlay.c || exit 1; $C $F -c -o $O/$t.tv src/host/tv.c || exit 1; P="$O/$t.play $O/$t.overlay $O/$t.tv"; }
     $X -static -o $T/$t$E $O/$t.main $P $O/*.o -lm -lpthread || exit 1; done

@@ -4,6 +4,7 @@
 // -c <MHz>: the VR4300's clock, 100 (the board's, unless given) or 50 (MAME's, to compare with it)
 // -g <cgroup>: the game's thread goes there, a threaded cpuset partition that has CPU 0 alone (bench/port_on_board.sh)
 // PND_SPLASH=0: without the start animation, 1: with it every time. Otherwise it plays once after a core load, unless Pinedra Collection's setting is off
+// PND_TV_GAME=0: the TV is not asked for its game mode. Without it Pinedra Collection's setting counts
 // PND_HUD=1: with the performance overlay from the start. F9 turns it on and off
 // Ends with 0 for Quit or a signal, 75 when another core was loaded.
 #define _GNU_SOURCE
@@ -12,6 +13,7 @@
 #include "port.h"
 #include "../host/link.h"
 #include "../host/send.h"
+#include "../host/tv.h"
 #include "../mips/dynarec.h"
 #include "../sound/thread.h"
 #include "../splash/play.h"
@@ -80,6 +82,20 @@ static void join(const char *group) {
     char p[512]; snprintf(p, sizeof p, "%s/cgroup.threads", group); FILE *f = fopen(p, "w");
     if (!f || fprintf(f, "%ld", syscall(SYS_gettid)) < 0 || fclose(f)) perror(p);
 }
+// The TV's game mode is asked for beside the game: that takes some frames' time. Main may still be at the video in the first second
+static pthread_t tv; static int64_t started;
+static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+static void *tv_thread(void *x) {
+    while (!stop && now() - started < 1500000000) usleep(50000);
+    if (!stop && tv_game_wanted() && tv_game()) printf("the TV is asked for its game mode\n");
+    return x;
+}
+static void tv_start(void) {
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 0x10000);       // mlockall takes all of a stack
+    if (pthread_create(&tv, &a, tv_thread, 0)) tv = 0;
+    pthread_attr_destroy(&a);
+}
+static void tv_end(bool ours) { stop = 1; if (tv) pthread_join(tv, 0); if (ours) tv_restore(); }     // without our core the packet is the next program's
 static int up(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 static void show(const char *what, const port_times *t, int all, int k) {
     double *v = malloc((size_t)all * sizeof *v); int n = 0; if (!v) return;
@@ -96,7 +112,7 @@ int main(int c, char **v) {
         for (unsigned i = 0; i < sizeof GAMES / sizeof *GAMES; i++) fprintf(stderr, " %s", GAMES[i].name);
         fprintf(stderr, "\n"); return 2;
     }
-    snprintf(dir, sizeof dir, "%s", v[2]); int secs = 0, code = 0; uint32_t mhz = 100; const char *log = 0, *group = 0;
+    started = now(); snprintf(dir, sizeof dir, "%s", v[2]); int secs = 0, code = 0; uint32_t mhz = 100; const char *log = 0, *group = 0;
     for (int i = 3; i + 1 < c; i += 2) { if (!strcmp(v[i], "-t")) secs = atoi(v[i + 1]); else if (!strcmp(v[i], "-l")) log = v[i + 1]; else if (!strcmp(v[i], "-g")) group = v[i + 1]; else if (!strcmp(v[i], "-c")) mhz = (uint32_t)atoi(v[i + 1]); }
     if (mhz != 50 && mhz != 100) { fprintf(stderr, "-c: 50 or 100\n"); return 2; }
     setvbuf(stdout, 0, _IOLBF, 0); signal(SIGTERM, on_signal); signal(SIGINT, on_signal); signal(SIGHUP, on_signal); port_stop = &stop;
@@ -107,7 +123,8 @@ int main(int c, char **v) {
     if (group) { char out[512]; snprintf(out, sizeof out, "%s/..", group); join(out); }
     place(SOUND_CPU); pthread_join(loader, 0); if (end >= 0 || stop) { link_close(); return end > 0 ? end : 0; }
     if (!loaded || !port_open(game, &roms)) { link_close(); return 1; }
-    if (!port_reset(saved, mhz, SOUND_CPU, SOUND_PRIORITY) || !overlay_start(SOUND_CPU, OVERLAY_PRIORITY)) return 1;
+    tv_start();
+    if (!port_reset(saved, mhz, SOUND_CPU, SOUND_PRIORITY) || !overlay_start(SOUND_CPU, OVERLAY_PRIORITY)) { tv_end(true); return 1; }
     if (group) join(group);
     place(GAME_CPU); struct sched_param sp = { .sched_priority = GAME_PRIORITY }; if (sched_setscheduler(0, SCHED_FIFO, &sp)) perror("priority");
     mlockall(MCL_CURRENT);
@@ -129,7 +146,7 @@ int main(int c, char **v) {
         if (n % 60 == 0) check_nvram();
     }
     struct sched_param no = { 0 }; sched_setscheduler(0, SCHED_OTHER, &no);
-    thread_stats s; thread_get(&s); thread_stop(); overlay_stop(); while (atomic_load(&save)) usleep(10000);
+    tv_end(code != 75 && !link_lost()); thread_stats s; thread_get(&s); thread_stop(); overlay_stop(); while (atomic_load(&save)) usleep(10000);
     check_nvram(); while (atomic_load(&save)) usleep(10000);
     atomic_store(&saving, 0); pthread_join(saver, 0);
     int k = n < room ? n : room; printf("%s at %u MHz: %d frames, %u vblanks missed, %d resets\n", game->name, (unsigned)(port_system->cfg.clock / 1000000), n, (unsigned)missed, resets);

@@ -387,6 +387,7 @@ The program is `src/port/`, the core the branch's `84e5f17`, the ARM at 800 MHz 
 |---|---|
 | All seven sets boot and play | All boot and show their 2D and 3D. Coin and start by keyboard work in all; a match or race was reached in `fatfurwa`, `bbust2`, `roadedge`, `sams64`, `buriki`, not yet in `sams64_2` and `xrally`. Pads: coin, start, A and Pause in `fatfurwa`, by a virtual pad through MiSTer's mapping (`bench/pad_on_board.py`) |
 | Start animation | Once a core load, not with `PND_SPLASH=0` |
+| TV game mode | Right against a simulated HDMI transmitter; on the board nothing is sent to a screen without ALLM. **Not tried with a TV that has it.** Off with `PND_TV_GAME=0` or Pinedra Collection's setting |
 | **G3**: vblank to fence, p99.9 | 0.17-0.24 ms with the ring in step, before the change below. Since then a fence behind a picture waits for its vblank on purpose, so the port measures the core's answer to its `VBLANK`: 0.22-0.24 ms at p99.9 in `fatfurwa`. The other sets have not been measured since |
 
 Time of a frame on CPU 0, 40 to 80 s from the load, start-up included, before the change below:

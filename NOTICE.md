@@ -8,7 +8,7 @@ which stay under them:
 | `src/sound/nec/`, `nec_core.*`, `v53.*`, `l7a1045.*` | MAME (mamedev.org), by Bryan McPhail, Patrick Mackinlay, Wilbert Pol, Nathan Woods, Curt Coder, R. Belmont and O. Galibert | BSD 3-Clause, below |
 | `src/io/tlcs870/` but for `tlcs870_fast.cpp` | MAME, by David Haywood | BSD 3-Clause, below |
 | `src/sound/board.*` | MAME, by David Haywood, Angelo Salese, ElSemi and Andrew Gardner | GNU Lesser General Public License, version 2.1 or later |
-| `src/splash/splash.c`, `standalone/pinedra_osd.py` | The Pinedra SDK (github.com/catallo/pinedra-gpu) | GNU Lesser General Public License, version 3 |
+| `src/splash/splash.c`, `src/host/tv.*`, `standalone/pinedra_osd.py` | The Pinedra SDK (github.com/catallo/pinedra-gpu) | GNU Lesser General Public License, version 3 |
 | `src/splash/splash_mesh.h` | The Pinedra SDK: the Pinedra logo | Not under a free licence: Pinedra Collection's `assets/branding/BRAND.md` |
 | `src/splash/hud_font.h`, `src/port/font.h` | DejaVu Sans Bold, as pictures | `src/port/LICENSE-DejaVu.txt` |
 
