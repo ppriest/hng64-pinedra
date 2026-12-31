@@ -28,6 +28,7 @@ void glGenTextures(GLsizei n, GLuint *names);
 
 static inline void glViewport(GLint x, GLint y, GLsizei w, GLsizei h) { (void)x; (void)y; (void)w; (void)h; }
 static inline void glClearColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a) { (void)r; (void)g; (void)b; (void)a; }
+static inline void glMultMatrixf(const GLfloat *m) { (void)m; }     // for a turned screen alone
 static inline void glClearDepth(GLdouble d) { (void)d; }
 static inline void glClearStencil(GLint s) { (void)s; }
 static inline void glDepthMask(GLboolean on) { (void)on; }

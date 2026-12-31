@@ -4,6 +4,7 @@
 #include "../host/link.h"
 #include "../machine/machine.h"
 #include "../port/input.h"
+#include "../port/version.h"
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -15,7 +16,11 @@
 #else
 #define st_mtim_of(s) (s).st_mtim
 #endif
+static unsigned core_mhz(void) { unsigned mhz = *link_ctrl(0x5c) >> 16; return mhz ? mhz : 100; }       // a core of 100 MHz leaves it 0
 #define SPLASH_STANDALONE
+#define SPLASH_CORE_KIND "hng64"
+#define SPLASH_CORE_MHZ core_mhz()
+#define SPLASH_DRIVER PORT_VERSION
 #include "splash.c"
 
 int pnd_gl_core_version(char *buf, int n) { uint32_t lo = *link_ctrl(0x58), hi = *link_ctrl(0x5c); return snprintf(buf, (size_t)n, "%u.%u.%u", (unsigned)(hi & 0xffff), (unsigned)(lo >> 16), (unsigned)(lo & 0xffff)); }
@@ -89,6 +94,10 @@ static bool show_picture(unsigned k) {                          // 0 or 1. Retur
 }
 
 // ---- when ----
+static void scene(void) {       // the corner: core, clock and runtime, as on Pinedra's other arcade cores. There is no driver here
+    splash_turn(0); splash_init(LAYOUT_W, GL_HEIGHT);
+    for (int i = 0; i < ver_n; i++) if (!strcmp(ver_line[i][0], "driver")) strcpy(ver_line[i][0], "runtime");
+}
 static bool wanted(void) {
     const char *e = getenv("PND_SPLASH"); if (e && (*e == '0' || *e == '1')) return *e == '1';
     char line[96], now[48], seen[48] = ""; bool off = false; FILE *f = fopen("/media/fat/pinedra/settings/all.cfg", "r");
@@ -104,7 +113,7 @@ static float seconds(void) { static struct timespec a; struct timespec t; clock_
 
 int splash_play(const volatile sig_atomic_t *stop) {
     if (!wanted()) return -1;
-    input_open(); splash_init(LAYOUT_W, GL_HEIGHT); float began = seconds(), t = 0, skipped = -1; unsigned frames = 0; bool ok = start(), quit = false;
+    input_open(); scene(); float began = seconds(), t = 0, skipped = -1; unsigned frames = 0; bool ok = start(), quit = false;
     while (ok && t < DURATION && !(skipped >= 0 && t - skipped >= 0.35f)) {
         splash_frame(t); ok = show_picture(frames++ & 1); if (!ok || (quit = *stop || input_quit())) break;
         t = seconds() - began; if (skipped < 0 && input_pressed()) skipped = t;

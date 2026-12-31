@@ -40,7 +40,7 @@ int main(int c, char **v) {
     began = now(); if (!link_attach(model_open(), 0x40000, idle)) return 3;
     model_alone();
     if (c > 1 && !strcmp(v[1], "times")) {
-        static uint8_t region[HALF * 2]; static uint32_t map[CELLS]; splash_init(LAYOUT_W, GL_HEIGHT);
+        static uint8_t region[HALF * 2]; static uint32_t map[CELLS]; scene();
         float step = c > 2 ? (float)atof(v[2]) : 0.05f; int64_t draw = 0, make = 0, worst = 0; uint32_t most = 0; int n = 0;
         for (float t = 0; t < DURATION; t += step, n++) {
             int64_t a = now(); splash_frame(t); int64_t b = now(); uint32_t u = tiles(region, map, 1); int64_t e = now();
@@ -49,8 +49,11 @@ int main(int c, char **v) {
         printf("%d frames: %.2f ms to draw, %.2f as tiles, %.2f at most; %u tiles at most\n", n, (double)draw / 1e6 / n, (double)make / 1e6 / n, (double)worst / 1e6, (unsigned)most); return 0;
     }
     if (c < 3) return 2;
-    fast = true; input_open(); splash_init(LAYOUT_W, GL_HEIGHT); if (!start()) return 3;
+    *link_ctrl(0x58) = 3 << 16 | 1; *link_ctrl(0x5c) = 0;
+    fast = true; input_open(); scene(); if (!start()) return 3;
     int wrong = 0, n = 0;
+    bool lines = ver_n == 3 && !strcmp(ver_line[0][0], "core") && !strcmp(ver_line[0][1], "hng64 0.3.1") && !strcmp(ver_line[1][0], "clock") && !strcmp(ver_line[1][1], "100 MHz") &&
+                 !strcmp(ver_line[2][0], "runtime") && !strcmp(ver_line[2][1], PORT_VERSION);
     for (float t = 0; t < DURATION; t += 0.1f, n++) {
         splash_frame(t); if (!show_picture(n & 1)) return 3; int d = differ(); wrong += d; if (d) printf("%.1f s: %d pixels differ\n", (double)t, d);
         if (n % 5 == 0) { char p[300]; snprintf(p, sizeof p, "%s%03d.ppm", v[2], n); ppm(p); }
@@ -58,7 +61,7 @@ int main(int c, char **v) {
     fast = false; began = now() - (int64_t)turns / 16 * 16826500;
     volatile sig_atomic_t stop = 0; setenv("PND_SPLASH", "0", 1); uint64_t before = model.frames; bool off = splash_play(&stop) == -1 && model.frames == before;
     setenv("PND_SPLASH", "1", 1); int64_t p = now(); int all = splash_play(&stop); double took = (double)(now() - p) / 1e9; bool clean = !model_memory(VT_VIDEO_REG)[2], real = took > DURATION && took < DURATION + 2;
-    int64_t a = now(); stop = 1; bool stops = splash_play(&stop) == 0, ok = !wrong && off && all == -1 && clean && stops && real && !model.bad;
-    printf("%s: %d frames, %d pixels differ; PND_SPLASH=0 %s; played whole %d in %.1f s, left clean %s; a signal ends it %s in %.0f ms%s%s\n", ok ? "ok" : "FAIL", n, wrong, off ? "nothing" : "PLAYS", all, took, clean ? "yes" : "NO", stops ? "yes" : "NO", (double)(now() - a) / 1e6, model.bad ? "; model: " : "", model.what);
+    int64_t a = now(); stop = 1; bool stops = splash_play(&stop) == 0, ok = !wrong && lines && off && all == -1 && clean && stops && real && !model.bad;
+    printf("%s: %d frames, %d pixels differ; the versions %s; PND_SPLASH=0 %s; played whole %d in %.1f s, left clean %s; a signal ends it %s in %.0f ms%s%s\n", ok ? "ok" : "FAIL", n, wrong, lines ? "right" : "WRONG", off ? "nothing" : "PLAYS", all, took, clean ? "yes" : "NO", stops ? "yes" : "NO", (double)(now() - a) / 1e6, model.bad ? "; model: " : "", model.what);
     return !ok;
 }

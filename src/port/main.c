@@ -11,6 +11,7 @@
 #include "input.h"
 #include "overlay.h"
 #include "port.h"
+#include "version.h"
 #include "../host/link.h"
 #include "../host/send.h"
 #include "../host/tv.h"
@@ -149,7 +150,7 @@ int main(int c, char **v) {
     tv_end(code != 75 && !link_lost()); thread_stats s; thread_get(&s); thread_stop(); overlay_stop(); while (atomic_load(&save)) usleep(10000);
     check_nvram(); while (atomic_load(&save)) usleep(10000);
     atomic_store(&saving, 0); pthread_join(saver, 0);
-    int k = n < room ? n : room; printf("%s at %u MHz: %d frames, %u vblanks missed, %d resets\n", game->name, (unsigned)(port_system->cfg.clock / 1000000), n, (unsigned)missed, resets);
+    int k = n < room ? n : room; printf("runtime " PORT_VERSION ", %s at %u MHz: %d frames, %u vblanks missed, %d resets\n", game->name, (unsigned)(port_system->cfg.clock / 1000000), n, (unsigned)missed, resets);
     if (k) { show("running", t, k, 0); show("waiting for the 3D", t, k, 1); show("waiting for the vblank", t, k, 2); show("vblank to answer", t, k, 3);
         int again = 0, unseen = 0; for (int i = 1; i < k; i++) { again += (int)t[i].again; unseen += t[i].unseen; }
         printf("%d pictures shown again, %d came too late to be shown\n", again, unseen); }

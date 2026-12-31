@@ -366,7 +366,7 @@ One program has the VR4300, its board, the I/O MCU and the sound board in one or
 | By itself, only the inputs from MAME (`bench/free_run.sh`): 5,400 frames at 100 MHz, 2,600 at 50 | All seven sets boot and play. The model's tile memory equals the game's at every vblank |
 | Phase 0's checks on the changed code | 31 of 31 windows with the interpreter, 62 of 62 runs with the recompiler; 800,000 random cases of the VR4300's recompiler and 160,000 of the V33's |
 | I/O MCU against MAME's trace (`bench/check_mcu.cpp`) | All seven sets, 2,400 frames |
-| Start animation (`bench/test_splash.c`) | 71 pictures from the core's memories, tiles and registers are the ones drawn. 7.0 s, a picture a vblank; not with `PND_SPLASH=0` |
+| Start animation (`bench/test_splash.c`) | 71 pictures from the core's memories, tiles and registers are the ones drawn. 7.0 s, a picture a vblank; not with `PND_SPLASH=0`. The corner names the core, its clock and the runtime (`src/port/version.h`) |
 
 - **Taken from MAME in the gate's runs, and counted**: the instruction at which an interrupt is taken (MAME's come up to 12 clocks earlier than here), the clock at each
   interrupt (1 off at most, 48 in `sams64` and `sams64_2`), the clock chip's time, and `buriki`'s 3,311 reads of Count, its random seed (1 off at most).
