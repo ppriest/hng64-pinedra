@@ -8,7 +8,7 @@ total = 1; c = {}; blocks = []
 def flush():
     if not blocks and not c: return
     print(f"{name}: {total} samples; {100 * sum(b[1] for b in blocks) / total:.1f}% in translated code")
-    for n, k in sorted(c.items(), key=lambda x: -x[1])[:8]: print(f"   {100 * k / total:5.1f}% {n}")
+    for n, k in sorted(c.items(), key=lambda x: -x[1])[:28]: print(f"   {100 * k / total:5.1f}% {n}")
     blocks.sort(key=lambda b: -b[1]); print("   blocks: " + ", ".join(f"{b[0]} {100 * b[1] / total:.1f}%" for b in blocks[:16]))
     for pc, k, host, code in blocks[:top]:
         with tempfile.NamedTemporaryFile(suffix=".bin") as f:

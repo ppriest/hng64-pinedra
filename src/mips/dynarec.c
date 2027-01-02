@@ -918,12 +918,43 @@ static uint64_t uses(uint32_t i, uint64_t *wr) {        // the general registers
 // Interprets from such an address until it is back there with every register as before, but for counters: registers that nothing has read or written but an
 // addition to themselves. If also nothing that was read, code included, has been written, then all further rounds do the same, and those that the budget
 // has are left out. Any interrupt comes after the budget
-enum { IDLE_LONGEST = 4096, IDLE_READS = 64, IDLE_STORES = 128 };
-static uint32_t idle_read[IDLE_READS], nidle_read; static uint32_t (*idle_device)(mips_t *, uint32_t, uint32_t);
-static uint32_t idle_record(mips_t *s, uint32_t a, uint32_t mask) { if (nidle_read < IDLE_READS) idle_read[nidle_read] = a; nidle_read++; return idle_device(s, a, mask); }
+enum { IDLE_LONGEST = 4096, IDLE_READS = 64, IDLE_STORES = 128, IDLE_LOADS = 512, IDLE_PASSES = 16, IDLE_TRIES = 3 };
+static uint32_t idle_read[IDLE_READS], idle_mask[IDLE_READS], idle_value[IDLE_READS], nidle_read; static uint32_t (*idle_device)(mips_t *, uint32_t, uint32_t);
+static uint32_t idle_record(mips_t *s, uint32_t a, uint32_t mask) {
+    uint32_t v = idle_device(s, a, mask); if (nidle_read < IDLE_READS) { idle_read[nidle_read] = a; idle_mask[nidle_read] = mask; idle_value[nidle_read] = v; } nidle_read++; return v;
+}
+// The last such round is kept, with its state at every pass through the address, for the next run to begin with: the same registers at one of the passes and the same
+// memory, code and devices make the same round. What it stores depends on them alone
+static struct {
+    uint32_t pc, passes, nload, nstore, tlb, load[IDLE_LOADS], store[IDLE_STORES], nread; int32_t took; uint64_t used, moved, was[IDLE_LOADS], hi[IDLE_PASSES], lo[IDLE_PASSES], mask[IDLE_STORES];   // mask: the bits that are stored
+    uint32_t add[32], stored[IDLE_PASSES]; uint64_t r[IDLE_PASSES][32], value[IDLE_PASSES][IDLE_STORES]; int tries;
+} idle_known;
+static uint64_t *idle_at(uint32_t dword) { return (uint64_t *)(uintptr_t)(dword << 3); }        // RAM is at its kseg0 address
+bool dyn_idle_check; static bool idle_wrong(mips_t *s);
+// 1: the budget's whole rounds are left out, or it has none. 0: not at a pass with those registers. -1: another round
+static int idle_again(mips_t *s) {
+    uint32_t j = 0; uint64_t used = idle_known.used;
+    if (idle_known.pc != s->pc || idle_known.tlb != s->tlb_changes) return -1;
+    for (; j < idle_known.passes; j++) {
+        uint64_t left = used; const uint64_t *r = idle_known.r[j]; if (s->hi != idle_known.hi[j] || s->lo != idle_known.lo[j]) continue;
+        while (left && s->r[__builtin_ctzll(left)] == r[__builtin_ctzll(left)]) left &= left - 1;
+        if (!left) break;
+    }
+    if (j == idle_known.passes) return 0;
+    for (uint32_t k = 0; k < idle_known.nload; k++) if (*idle_at(idle_known.load[k]) != idle_known.was[k]) return -1;
+    if (idle_known.nread && !(s->same_reads && s->same_reads(s, idle_read, idle_mask, idle_value, idle_known.nread))) return -1;
+    uint32_t times = s->budget > 0 ? (uint32_t)(s->budget / idle_known.took) : 0; if (!times) return 1;
+    if (dyn_idle_check && idle_wrong(s)) { s->stop = "a known wait went another way"; return 1; }
+    for (uint32_t k = 0; k < idle_known.nstore; k++) {
+        uint64_t *at = idle_at(idle_known.store[k]), v = *at ^ ((*at ^ idle_known.value[k < idle_known.stored[j] ? j : 0][k]) & idle_known.mask[k]); if (*at != v) *at = v;
+    }
+    for (uint64_t m = idle_known.moved; m; m &= m - 1) { int v = __builtin_ctzll(m); s->r[v] = (uint64_t)(int32_t)((uint32_t)s->r[v] + times * idle_known.add[v]); }
+    s->budget -= (int32_t)times * idle_known.took; dyn_stats.waited += times * (uint32_t)idle_known.took; dyn_stats.idles++; return 1;
+}
 static bool idle_rounds(mips_t *s) {
-    static uint32_t load[IDLE_LONGEST], store[IDLE_STORES]; uint32_t nload = 0, nstore = 0, head = s->pc, low = head, high = head; bool done = false;
+    static uint32_t load[2 * IDLE_LONGEST], fetched[IDLE_LONGEST]; uint32_t ncode = 0, *store = idle_known.store, nload = 0, nstore = 0, head = s->pc, low = head, high = head, pass = 1, nread; bool done = false, keep = true;
     uint64_t was[32], hi = s->hi, lo = s->lo, used = 0; memcpy(was, s->r, sizeof was);
+    idle_known.pc = 0; idle_known.stored[0] = 0; idle_known.hi[0] = hi; idle_known.lo[0] = lo; memcpy(idle_known.r[0], was, sizeof was);
     nidle_read = 0; idle_device = s->io_read; s->io_read = idle_record;
     int32_t took = 0;
     for (int32_t n = 1; n <= IDLE_LONGEST && s->budget > 0 && !s->stop; n++) {
@@ -933,27 +964,78 @@ static bool idle_rounds(mips_t *s) {
         if (s->pc >> 29 != 4 || (op != 2 && op != 3 && op != 9 && RS(i) == 0 && op >= 0x20)) break;
         if (s->pc < low) low = s->pc;
         if (s->pc > high) high = s->pc;
+        if (!ncode || fetched[ncode - 1] != s->pc >> 3) fetched[ncode++] = s->pc >> 3;
         if (op != 2 && op != 3 && !(op == 9 && RS(i) == RT(i))) { used |= uses(i, &wr); used |= wr; if (op == 0x1a || op == 0x1b || op == 0x22 || op == 0x26) used |= BIT(RT(i)); }
         if (op == 3) used |= BIT(31);
         if (op >= 0x20 || op == 0x1a || op == 0x1b) {
             uint32_t a = (uint32_t)s->r[RS(i)] + (uint32_t)(int16_t)i; bool st = (op >= 0x28 && op < 0x2f) || op == 0x3f;
             if (a - KSEG0 < MIPS_RAM_SIZE) {
                 if (!st) load[nload++] = a >> 3;
-                else { uint32_t k = 0; while (k < nstore && store[k] != a >> 3) k++; if (k == nstore) { if (k == IDLE_STORES) break; store[nstore++] = a >> 3; } }
+                else { uint32_t k = 0; while (k < nstore && store[k] != a >> 3) k++; if (k == nstore) { if (k == IDLE_STORES) break; store[nstore++] = a >> 3; idle_known.mask[k] = 0; }
+                    uint32_t from = a & 7, to = from;       // the bytes of the eight. Words are in the host's order
+                    switch (op) {
+                    case 0x28: break;
+                    case 0x29: from &= 6; to = from + 1; break;
+                    case 0x2a: to = from | 3; break;
+                    case 0x2b: from &= 4; to = from + 3; break;
+                    case 0x2c: to = 7; break;
+                    case 0x2d: from = 0; break;
+                    case 0x2e: from &= 4; break;
+                    default: from = 0; to = 7;
+                    }
+                    for (; from <= to; from++) idle_known.mask[k] |= 0xffull << ((from & 4) * 8 + 24 - 8 * (from & 3)); }
             } else if (st) break;
         }
+        nread = nidle_read; bool other = (op >= 0x20 || op == 0x1a || op == 0x1b) && (uint32_t)s->r[RS(i)] + (uint32_t)(int16_t)i - KSEG0 >= MIPS_RAM_SIZE;
         int cost = mips_step_cost(s); s->budget -= cost; took += cost; dyn_stats.interpreted++;
+        if (other && nread == nidle_read) keep = false;     // tile memory or ROM, which is not looked at again
         if (s->pc != head || s->in_slot) continue;
         uint64_t moved = 0; for (int v = 1; v < 32; v++) if (s->r[v] != was[v]) moved |= BIT(v);
-        if (moved & used || s->hi != hi || s->lo != lo) continue;
-        uint32_t times = s->budget > 0 ? (uint32_t)(s->budget / took) : 0, bloom[32] = { 0 }; bool clash = !times || nidle_read > IDLE_READS;
+        if (moved & used || s->hi != hi || s->lo != lo) {
+            if (pass == IDLE_PASSES) keep = false;
+            if (keep) {
+                idle_known.hi[pass] = s->hi; idle_known.lo[pass] = s->lo; idle_known.stored[pass] = nstore; memcpy(idle_known.r[pass], s->r, sizeof was);
+                for (uint32_t k = 0; k < nstore; k++) idle_known.value[pass][k] = *idle_at(store[k]);
+                pass++;
+            }
+            continue;
+        }
+        uint32_t times = s->budget > 0 ? (uint32_t)(s->budget / took) : 0, bloom[32] = { 0 }; bool clash = nidle_read > IDLE_READS;
         for (uint32_t k = 0; k < nstore; k++) { bloom[store[k] >> 5 & 31] |= 1u << (store[k] & 31); clash |= store[k] >= low >> 3 && store[k] <= high >> 3; }
         for (uint32_t k = 0; k < nload && !clash; k++) if (bloom[load[k] >> 5 & 31] >> (load[k] & 31) & 1) for (uint32_t j = 0; j < nstore; j++) clash |= store[j] == load[k];
-        if (clash || (nidle_read && !(s->skip_reads && s->skip_reads(s, idle_read, nidle_read, times)))) break;
+        if (clash) break;
+        idle_known.used = used & ~moved & ~1ull & (BIT(32) - 1); idle_known.moved = moved; idle_known.took = took; idle_known.passes = pass; idle_known.nstore = nstore; idle_known.nread = nidle_read; idle_known.tlb = s->tlb_changes;
+        for (int v = 1; v < 32; v++) idle_known.add[v] = (uint32_t)s->r[v] - (uint32_t)was[v];
+        for (uint32_t k = 0; k < nstore; k++) idle_known.value[0][k] = *idle_at(store[k]);
+        memcpy(load + nload, fetched, ncode * 4); nload += ncode;
+        static uint16_t idle_slot[1024], idle_next[IDLE_LOADS + 1]; memset(idle_slot, 0, sizeof idle_slot); idle_known.nload = 0;      // each once
+        for (uint32_t k = 0; k < nload && keep; k++) {
+            uint32_t h = load[k] * 0x9e3779b1u >> 22; bool is = false;
+            for (uint32_t q = idle_slot[h]; q && !is; q = idle_next[q]) is = idle_known.load[q - 1] == load[k];
+            if (is) continue;
+            if (idle_known.nload == IDLE_LOADS) { keep = false; break; }
+            idle_known.load[idle_known.nload] = load[k]; idle_known.was[idle_known.nload++] = *idle_at(load[k]); idle_next[idle_known.nload] = idle_slot[h]; idle_slot[h] = (uint16_t)idle_known.nload;
+        }
+        if (keep) idle_known.pc = head;
+        if (!times || (nidle_read && !(s->skip_reads && s->skip_reads(s, idle_read, nidle_read, times)))) break;
         for (int v = 1; v < 32; v++) if (moved >> v & 1) s->r[v] = (uint64_t)(int32_t)((uint32_t)s->r[v] + times * ((uint32_t)s->r[v] - (uint32_t)was[v]));
         s->budget -= (int32_t)times * took; dyn_stats.waited += times * (uint32_t)took; dyn_stats.idles++; done = true; break;
     }
     s->io_read = idle_device; return done;
+}
+// for checks: one round by the interpreter, from a pass that idle_again found. It has to take as long and change nothing but the counters, which are put back
+static bool idle_wrong(mips_t *s) {
+    uint64_t old[IDLE_STORES]; for (uint32_t k = 0; k < idle_known.nstore; k++) old[k] = *idle_at(idle_known.store[k]);
+    uint64_t r[32]; memcpy(r, s->r, sizeof r); int32_t took = 0, budget = s->budget; uint32_t n = 0, pc = s->pc;
+    uint32_t (*device)(mips_t *, uint32_t, uint32_t) = s->io_read;
+    while (took < idle_known.took && n++ < IDLE_LONGEST) took += mips_step_cost(s);
+    bool bad = s->pc != pc || s->in_slot || took != idle_known.took || s->io_read != device;
+    for (int v = 1; v < 32; v++) bad |= idle_known.moved >> v & 1 ? (uint32_t)s->r[v] != (uint32_t)r[v] + idle_known.add[v] : idle_known.used >> v & 1 && s->r[v] != r[v];
+    for (int v = 1; v < 32; v++) if (idle_known.moved >> v & 1) s->r[v] = r[v];
+    if (s->budget > 0) s->budget = budget;
+    uint32_t j = 0; for (; j < idle_known.passes; j++) { bool same = true; for (int v = 1; v < 32; v++) same &= !(idle_known.used >> v & 1) || s->r[v] == idle_known.r[j][v]; if (same) break; }
+    for (uint32_t k = 0; k < idle_known.nstore && j < idle_known.passes; k++) bad |= *idle_at(idle_known.store[k]) != (old[k] ^ ((old[k] ^ idle_known.value[k < idle_known.stored[j] ? j : 0][k]) & idle_known.mask[k]));
+    return bad;
 }
 static bool loops(uint32_t pc, const uint32_t *in, const uint32_t *at, const int *kind, int n) {
     for (int k = 0; k < n; k++) if ((kind[k] == K_COND || kind[k] == K_LIKELY) && at[k] + 4 + ((uint32_t)(int16_t)in[k] << 2) == pc && !(in[k] >> 26 == 1 && RT(in[k]) & 16)) return true;
@@ -1271,7 +1353,7 @@ void dyn_init(void) {
     struct sigaction sa = { .sa_sigaction = fault, .sa_flags = SA_SIGINFO }; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0);
 }
 
-void dyn_reset(void) { flush_all(); dyn_direct_forget(); memset(page_hits, 0, sizeof page_hits); memset(hinted, 0, sizeof hinted); }
+void dyn_reset(void) { flush_all(); dyn_direct_forget(); memset(page_hits, 0, sizeof page_hits); memset(hinted, 0, sizeof hinted); idle_known.pc = 0; idle_known.took = 0; }
 
 void dyn_mark_devices(uint32_t phys, uint32_t bytes, bool on) { memset(hinted + (phys >> 5), on ? 0xff : 0, (bytes + 31) >> 5); }
 
@@ -1296,7 +1378,7 @@ static bool is_wide(const mips_t *s) {                  // of a state with all i
 }
 
 void dyn_run(mips_t *s, int32_t n) {
-    dyn_direct(s); s->budget = s->length = n; s->credit = 0; s->sign[0] = s->sign[1] = 0; s->steps = s->hint = s->waiting = s->stale = s->idling = 0; s->idle = 2;
+    dyn_direct(s); s->budget = s->length = n; s->credit = 0; s->sign[0] = s->sign[1] = 0; s->steps = s->hint = s->waiting = s->stale = s->idling = 0; s->idle = idle_known.pc ? 0 : 2; idle_known.tries = 0;
     bool known = false, wd = false;                     // known: wd is right, and if it is false the upper halves may be stale
     while ((s->budget > 0 || (dyn_late && s->steps)) && !s->stop) {        // steps: a branch may have been half done
         if (s->credit) { s->budget -= s->credit; s->credit = 0; if (s->budget <= 0 && !s->steps) break; }
@@ -1304,7 +1386,9 @@ void dyn_run(mips_t *s, int32_t n) {
         if (s->stale) { s->stale = 0; discard(s->pc & 0x1fffffff, (s->pc & 0x1fffffff) + 4); }
         if (!s->steps && mips_irq_pending(s)) mips_take_irq(s);
         fpu_off = !(s->cp0[CP0_STATUS] & SR_FR); s->jumps = fast + (fpu_off ? 2 * FAST : 0);       // fatfurwa changes it in its interrupt handler
-        if (s->idling) { s->idling = 0; widen(s); known = false; s->idle = idle_rounds(s) ? 1 << 30 : 1000; continue; }
+        if (s->idling) { s->idling = 0; widen(s); known = false;
+            int k = idle_known.pc ? idle_again(s) : -1;
+            s->idle = k > 0 || s->budget < idle_known.took ? 1 << 30 : !k && idle_known.tries++ < IDLE_TRIES ? 1 : idle_rounds(s) ? 1 << 30 : 1000; continue; }       // less than a round: not worth a look
         block_t *b = 0;
         if (!s->steps && !s->in_slot) {
             if (!known) { widen(s); wd = is_wide(s); known = true; }

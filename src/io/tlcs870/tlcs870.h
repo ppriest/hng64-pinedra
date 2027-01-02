@@ -107,10 +107,15 @@ private:
 	void backwards(int64_t end);
 
 	// tlcs870_fast.cpp
-	struct fast_op { uint8_t kind = 0, mode = 0, r = 0, s = 0, cycles = 0, x = 0; uint16_t imm = 0, next = 0, cond = 0, pc2 = 0; };
-	fast_op m_fast[0x4000];
-	void decode_fast(uint16_t pc, fast_op &o);
-	void run_fast(int64_t t);
+	// An instruction that runs on is followed by the next one, or by a GOTO. extra: the flags for which a jump is taken, or the address that PC+A starts from.
+	// target: the number of the instruction at imm, 0 while that is not known
+	struct alignas(16) fast_op { uint8_t kind, mode, r, s, cycles, x; uint16_t imm, next, extra, pc, target; };
+	fast_op m_fast[0x8000] = {}; uint16_t m_fast_at[0x4000] = {}; uint32_t m_fast_n = 1;      // the first is for addresses that are not ROM
+	bool     decode_fast(uint16_t pc, fast_op &o);          // whether it runs on
+	uint32_t find_fast(uint16_t pc);
+	uint32_t fast_sfr_r(uint32_t a, int pins, int64_t time, uint32_t f);
+	uint32_t fast_sfr_w(uint32_t a, uint32_t v, int64_t time, uint32_t f);
+	void     run_fast(int64_t t);
 
 	uint8_t m_port_out_latch[8] = {};
 	int m_read_input_port = 1;

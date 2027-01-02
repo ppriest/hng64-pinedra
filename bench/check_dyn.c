@@ -126,6 +126,11 @@ static bool plain(mips_t *s, int32_t *n) {
     while (left > 0) { if (mips_irq_pending(s)) mips_take_irq(s); if (s->pc & 3) { ok = false; break; } left -= mips_step_cost(s); if (s->stop) { ok = false; break; } }
     *n -= left; return ok;
 }
+// Between two runs of a loop that may wait, some other code writes: into some of the 8-byte units, a part of each
+static void meddle(uint8_t *ram, uint32_t h) {
+    if (!dyn_idle[0]) return;
+    for (uint32_t i = 0; i < SPAN; i += 8) { uint32_t x = (i + h) * 0x9e3779b1u; x ^= x >> 15; if (x & 1) ram[DATA + i + (x >> 8 & 7)] ^= (uint8_t)(x >> 16); }
+}
 static bool fails(const uint32_t *code, uint32_t at, uint32_t n, uint32_t h, bool all) {
     for (uint32_t i = 0; i < N; i++) { uint32_t be = code[i]; memcpy(ra + at + 4 * i, &be, 4); if (memcmp(rb + at + 4 * i, &be, 4)) memcpy(rb + at + 4 * i, &be, 4); }
     for (uint32_t i = 1; i < 4; i++) both(at - 4 * i, 0);
@@ -138,18 +143,19 @@ static bool fails(const uint32_t *code, uint32_t at, uint32_t n, uint32_t h, boo
     dyn_tiles_taken(&b); mips_set_fcr31(&b, init.fcr31);
     if (dyn_late) {                                     // the recompiler says how far it went
         dyn_run(&b, half); half = mips_ran(&b); if (far_at) memcpy(rb + far_at, &far_new, 4);
+        if (h & 1) meddle(rb, h);
         dyn_run(&b, rest); rest = mips_ran(&b); mips_set_fcr31(&a, init.fcr31);
-        int32_t x = half, y = rest; bool ok = plain(&a, &x); if (ok) { if (far_at) memcpy(ra + far_at, &far_new, 4); ok = plain(&a, &y); }
+        int32_t x = half, y = rest; bool ok = plain(&a, &x); if (ok) { if (far_at) memcpy(ra + far_at, &far_new, 4); if (h & 1) meddle(ra, h); ok = plain(&a, &y); }
         if (!ok) { memcpy(ra, rb, MIPS_RAM_SIZE); memcpy(sa, sb, sizeof sa); return false; }
         if (x != half || y != rest) return true;
     } else {
-        bool on = plain(&a, &half); if (on) { if (far_at) memcpy(ra + far_at, &far_new, 4); plain(&a, &rest); }
+        bool on = plain(&a, &half); if (on) { if (far_at) memcpy(ra + far_at, &far_new, 4); if (h & 1) meddle(ra, h); plain(&a, &rest); }
         mips_set_fcr31(&b, init.fcr31); dyn_run(&b, half);
         if (b.shadow) {
             for (uint32_t i = 0; i < SHADOW_SIZE / 64; i++) unseen |= sb[SHADOW_SIZE + i] != marks[i] && !(b.tile_pages[i >> 11] >> (i >> 6 & 31) & 1);
             memcpy(marks, sb + SHADOW_SIZE, sizeof marks); dyn_tiles_taken(&b);
         }
-        if (on) { if (far_at) memcpy(rb + far_at, &far_new, 4); dyn_run(&b, rest); }
+        if (on) { if (far_at) memcpy(rb + far_at, &far_new, 4); if (h & 1) meddle(rb, h); dyn_run(&b, rest); }
     }
     if (b.shadow) for (uint32_t i = 0; i < SHADOW_SIZE / 64; i++) unseen |= sb[SHADOW_SIZE + i] != marks[i] && !(b.tile_pages[i >> 11] >> (i >> 6 & 31) & 1);
     if (a.stop && b.stop) a.stop = b.stop = 0;

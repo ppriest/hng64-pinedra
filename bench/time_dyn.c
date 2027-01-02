@@ -14,28 +14,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <linux/perf_event.h>
-#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "counters.h"
 #include "prof.h"
 enum { FRAME = 50000000 / 60 };
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
-
-// the Cortex-A9's own events, by number
-static const struct { uint32_t type, event; const char *name; } counters[] = { { PERF_TYPE_HARDWARE, PERF_COUNT_HW_CPU_CYCLES, "cycles" }, { PERF_TYPE_RAW, 0x68, "instructions renamed" },
-    { PERF_TYPE_RAW, 0x01, "L1I refills" }, { PERF_TYPE_RAW, 0x03, "L1D refills" }, { PERF_TYPE_RAW, 0x60, "cycles stalled on L1I" }, { PERF_TYPE_RAW, 0x61, "cycles stalled on L1D" }, { PERF_TYPE_RAW, 0x62, "cycles stalled on the TLB" } };
-enum { NCOUNT = sizeof counters / sizeof *counters }; static int count_fd[NCOUNT];
-static void count_open(void) {
-    for (int i = 0; i < NCOUNT; i++) {
-        struct perf_event_attr a; memset(&a, 0, sizeof a); a.type = counters[i].type; a.size = sizeof a; a.config = counters[i].event; a.disabled = 1;
-        count_fd[i] = (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0); if (count_fd[i] < 0) perror(counters[i].name);
-    }
-}
-static void count_all(unsigned long what) { for (int i = 0; i < NCOUNT; i++) if (count_fd[i] >= 0) ioctl(count_fd[i], what, 0); }
 
 // puts the pages of `now_` back that differ from `was`. all: looks at every one and notes the ones that did; else only at those noted
 static void restore(uint8_t *now_, const uint8_t *was, uint32_t bytes, uint8_t *changes, bool all) {
@@ -143,7 +130,7 @@ int main(int argc, char **argv) {
         printf("    each frame, median (p95) of %ld passes:", pass_n);
         for (uint32_t f = 0; f < frame_n; f++) { qsort(frame_ms[f], (size_t)pass_n, sizeof(float), by_value); printf(" %.2f (%.2f)", (double)frame_ms[f][pass_n / 2], (double)frame_ms[f][pass_n * 95 / 100]); }
         printf(" ms\n");
-        if (count) { printf("    a frame:"); for (int i = 0; i < NCOUNT; i++) { uint64_t v = 0; if (count_fd[i] >= 0 && read(count_fd[i], &v, 8) == 8) printf(" %.1f K %s,", (double)v / (double)passes / frames / 1e3, counters[i].name); } printf("\n"); }
+        if (count) count_print((double)passes * frames);
         fflush(stdout); free(s->page); free(r.known); free(r.board); free((void *)(uintptr_t)s->prg); free((void *)(uintptr_t)s->bios); free(r.io); free(at); free(r.irq); free(stub_fed);
     }
     return 0;

@@ -2,7 +2,8 @@
 // The port's time on the board, without the core:
 //   time_port <set> <folder: prg, bios, samples, iomcu, nvram, inputs.bin> [frames] [cgroup of the isolated CPU 0]
 // It runs as src/port/main.c has it, in real time, with MAME's recorded inputs, and what stands in for the core takes every command at once. The ring is in ordinary memory, so
-// writing it costs less here, or more, than the core's. PROF=<frame>: samples of the pc from that frame on, for bench/prof.py, on stderr
+// writing it costs less here, or more, than the core's. PROF=<frame>: samples of the pc from that frame on, for bench/prof.py, on stderr.
+// FROM=<frame>: the figures from there on only, with the CPU's counters. FRAMES=<file>: a line a frame, ms
 #define _GNU_SOURCE
 #include "../src/port/port.h"
 #include "../src/host/link.h"
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #ifdef __arm__
 #include "prof.h"
+#include "counters.h"
 #endif
 
 static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
@@ -56,21 +58,29 @@ int main(int c, char **v) {
     if (c > 4) { char p[400]; snprintf(p, sizeof p, "%s/cgroup.threads", v[4]); FILE *f = fopen(p, "w"); if (!f || fprintf(f, "%ld", syscall(SYS_gettid)) < 0 || fclose(f)) perror(p); }
     CPU_ZERO(&s); CPU_SET(0, &s); if (sched_setaffinity(0, sizeof s, &s)) perror("affinity");
     struct sched_param sp = { .sched_priority = 10 }; if (sched_setscheduler(0, SCHED_FIFO, &sp)) perror("priority");
-    mlockall(MCL_CURRENT); float *ms = calloc((size_t)frames, sizeof *ms), *all = calloc((size_t)frames, sizeof *all); uint32_t missed = 0; int f = 0; port_times t; start = now();
+    mlockall(MCL_CURRENT); float *ms = calloc((size_t)frames, sizeof *ms), *all = calloc((size_t)frames, sizeof *all); uint32_t missed = 0; int f = 0; port_times t; start = now(); int from = getenv("FROM") ? atoi(getenv("FROM")) : 0; uint32_t blocks0 = 0, faults0 = 0, interp0 = 0, entries0 = 0;
+#ifdef __arm__
+    if (from) count_open();
+#endif
     for (; f < frames; f++) {
 #ifdef __arm__
         if (getenv("PROF") && f == atoi(getenv("PROF"))) { prof_start(); prof_on = true; }
+        if (from && f == from) { count_all(PERF_EVENT_IOC_ENABLE); missed = 0; blocks0 = dyn_stats.blocks; faults0 = dyn_stats.page_faults; interp0 = dyn_stats.interpreted; entries0 = dyn_stats.entries; }
 #endif
         if (!port_frame(&t)) { printf("%s: ends at %d: %s\n", g->name, f, port_system->cpu.stop ? port_system->cpu.stop : "?"); break; } ms[f] = (float)t.cpu / 1e6f; missed += t.missed; }
 #ifdef __arm__
+    if (from) count_all(PERF_EVENT_IOC_DISABLE);
     if (getenv("PROF")) { prof_report(g->name); fprintf(stderr, "\n"); }
-    printf("    %u entries, %u interpreted, %u blocks, %u idles, %u faults\n", dyn_stats.entries, dyn_stats.interpreted, dyn_stats.blocks, dyn_stats.idles, dyn_stats.page_faults);
+    printf("    %u entries, %u interpreted, %u blocks, %u idles, %u faults\n", dyn_stats.entries - entries0, dyn_stats.interpreted - interp0, dyn_stats.blocks - blocks0, dyn_stats.idles, dyn_stats.page_faults - faults0);
+    if (from) count_print(f - from);
 #endif
     double secs = (double)(now() - start) / 1e9; thread_stats a; thread_get(&a); thread_stop();
+    if (getenv("FRAMES")) { FILE *o = fopen(getenv("FRAMES"), "w"); if (o) { for (int i = 0; i < f; i++) fprintf(o, "%.3f\n", (double)ms[i]); fclose(o); } }
+    if (from) { ms += from; f -= from; double sum = 0; for (int i = 0; i < f; i++) sum += (double)ms[i]; printf("    from frame %d: mean %.3f ms a frame\n", from, sum / f); }
     memcpy(all, ms, (size_t)f * sizeof *ms); int over = 0; for (int i = 0; i < f; i++) over += ms[i] > 16.2f;
     qsort(all, (size_t)f, sizeof *all, up); int e = f ? f - 1 : 0;
     printf("%s: %d frames in %.1f s, %u vblanks missed; ms a frame: p50 %.2f p95 %.2f p99 %.2f max %.2f, %d over a frame; %u uploads\n    sound %.1f%% of CPU 1, %.2f ms the longest step, %u dry, %u late, %u lost, least queued %d us, output %d\n    each 300 frames, p50/max:",
         g->name, f, secs, missed, all[e / 2], all[(int)(e * .95)], all[(int)(e * .99)], all[e], over, send_stats.uploads, a.made ? (double)a.cpu * 48000 / 1e7 / (double)a.made : 0, (double)a.worst / 1e6, a.dry, a.late, a.lost, a.queue_min, a.output);
     for (int i = 0; i + 300 <= f; i += 300) { memcpy(all, ms + i, 300 * sizeof *ms); qsort(all, 300, sizeof *all, up); printf(" %.1f/%.0f", all[150], all[299]); }
-    printf("\n"); return f != frames;
+    printf("\n"); return f + from != frames;
 }

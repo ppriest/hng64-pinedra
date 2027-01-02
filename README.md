@@ -11,14 +11,14 @@ The seven games of SNK's Hyper NeoGeo 64 on a MiSTer (DE10-Nano). This is the AR
 | `fatfurwa` | Fatal Fury - Wild Ambition | a fight |
 | `buriki` | Buriki One | a match |
 | `sams64` | Samurai Shodown 64 | a fight |
-| `sams64_2` | Samurai Shodown 64 - Warriors Rage | attract mode |
+| `sams64_2` | Samurai Shodown 64 - Warriors Rage | a fight |
 | `roadedge` | Roads Edge | a race |
 | `xrally` | Xtreme Rally | attract mode |
 | `bbust2` | Beast Busters - Second Nightmare | the game |
 
 Known limits:
 
-- The two Samurai Shodowns miss vblanks in attract mode and run slow there, `sams64_2` by about 12%.
+- A frame now and then comes late. `sams64_2` ran at 99.5% of the arcade's speed in attract mode and 99.8% in a fight, with the ARM at 800 MHz; the longest frame took 169 ms.
 - Frames of about 100 ms while a game starts.
 - Beast Busters aims by stick, D-pad or mouse. No light gun has been tried, and the core's border for a Sinden gun has no OSD line here yet.
 - No network play between cabinets.

@@ -10,6 +10,7 @@ extern bool dyn_dump;                   // the ARM code of every block to stderr
 // Where a game's main loop waits for an interrupt with more than a loop of loads, up to four addresses. A wrong one does no harm: rounds are only
 // left out if they are found to repeat. Set them before dyn_reset
 extern uint32_t dyn_idle[4];
+extern bool dyn_idle_check;             // for checks: every round that is left out because it is known is done once by the interpreter and compared
 
 uint8_t *dyn_alloc_ram(void);           // the RAM has to come from here: at the host address 0x80000000, the game's own
 void     dyn_init(void);

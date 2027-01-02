@@ -167,10 +167,15 @@ static bool cpu_skip(mips_t *s, const uint32_t *a, uint32_t n, uint32_t times) {
     (void)s; (void)times; for (uint32_t i = 0; i < n; i++) if ((a[i] & ~3u) == 0x20208048 || a[i] - 0x1f702100 < 0x80) return false;
     return true;
 }
+static bool cpu_same(mips_t *s, const uint32_t *a, const uint32_t *mask, const uint32_t *v, uint32_t n) {
+    if (!cpu_skip(s, a, n, 0)) return false;
+    for (uint32_t i = 0; i < n; i++) if ((machine_read(s->host, a[i], mask[i]) ^ v[i]) & mask[i]) return false;
+    return true;
+}
 void machine_init(machine_t *m, mips_t *cpu, uint32_t clock, uint8_t *sound_ram) {
     memset(m, 0, sizeof *m); m->sound_ram = sound_ram;
     m->cpu = cpu; m->clock = clock; m->io_board = 1;
-    cpu->host = m; cpu->io_read = cpu_read; cpu->io_write = cpu_write; cpu->count = count; cpu->timer_changed = timer; cpu->skip_reads = cpu_skip;
+    cpu->host = m; cpu->io_read = cpu_read; cpu->io_write = cpu_write; cpu->count = count; cpu->timer_changed = timer; cpu->skip_reads = cpu_skip; cpu->same_reads = cpu_same;
     m->rtc_reg[1] = 6; m->rtc_reg[2] = 4;
 }
 void machine_reset(machine_t *m) {

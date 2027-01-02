@@ -39,7 +39,7 @@ int main(int c, char **v)
 		memcpy(b.m_ram, a.m_ram, sizeof a.m_ram); b.m_RBS = a.m_RBS; a.m_F = b.m_F = rnd() & 0xf0; a.m_sp.d = b.m_sp.d = how & 16 ? 0x100 + (rnd() & 0xff) : rnd() & 0xffff; a.m_pc.d = b.m_pc.d = a.m_addr = b.m_addr = uint32_t(pc);
 		a.m_EIR = b.m_EIR = uint16_t(rnd()); a.m_IL = b.m_IL = how & 0x60 ? 0 : uint16_t(rnd()); if (how & 128) a.m_tc2_at = b.m_tc2_at = rnd() % 300;
 		a.m_time = b.m_time = 0; const int64_t end = how & 256 ? 1 : 1 + rnd() % 400;
-		a.run_until(end); b.run_until(end); n++; fast += a.m_fast[pc - 0xc000].kind > 1;
+		a.run_until(end); b.run_until(end); n++; fast += a.m_fast[a.m_fast_at[pc - 0xc000]].kind > 0;
 		if (!same(a, b) && bad++ < 10)
 		{
 			printf("at %04X (%02X %02X %02X %02X) to %lld: pc %04X %04X sp %04X %04X F %02X %02X time %lld %lld, ports %zu %zu\n", pc, rom[pc], rom[pc + 1], rom[pc + 2], rom[pc + 3], (long long)end, a.m_pc.w.l, b.m_pc.w.l,

@@ -43,6 +43,8 @@ struct mips {
     void     *host;
     // For a wait loop that is to be skipped (dyn_idle): its n device reads, `times` more. False: they may not be left out. 0: none may
     bool     (*skip_reads)(mips_t *, const uint32_t *a, uint32_t n, uint32_t times);
+    // Would those reads give these values now? False: no, or that cannot be said. 0: as false
+    bool     (*same_reads)(mips_t *, const uint32_t *a, const uint32_t *mask, const uint32_t *v, uint32_t n);
     // tile memory as RAM: if not 0, SHADOW_SIZE bytes for SHADOW_BASE, words in the host's order as RAM is, then a byte for every 64 that is set when they are written.
     // The callbacks do not see it then: what is changed is sent before the next thing that it has to come before
     uint8_t  *shadow;

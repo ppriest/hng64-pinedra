@@ -2,7 +2,7 @@
 // dynarec.h's dyn_run with the interpreter, for the PC.
 #include "dynarec.h"
 
-dyn_stats_t dyn_stats; uint32_t dyn_idle[4]; bool dyn_late;
+dyn_stats_t dyn_stats; uint32_t dyn_idle[4]; bool dyn_late, dyn_idle_check;
 static uint8_t *ram; extern void *calloc(__SIZE_TYPE__, __SIZE_TYPE__);
 uint8_t *dyn_alloc_ram(void) { return ram = calloc(1, MIPS_RAM_SIZE); }
 void dyn_init(void) { }

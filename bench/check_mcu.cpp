@@ -50,7 +50,7 @@ int main(int c, char **v)
 	const std::string d = v[1]; std::vector<uint8_t> rom(0x10000);
 	FILE *f = fopen((d + "/iomcu.bin").c_str(), "rb"); if (!f || fread(rom.data(), 1, rom.size(), f) != rom.size()) { perror(v[1]); return 1; } fclose(f);
 	f = fopen((d + "/mcu.bin").c_str(), "rb"); if (!f) { perror(v[1]); return 1; }
-	fseek(f, 0, SEEK_END); ev.resize(size_t(_ftelli64(f)) / 16); rewind(f); if (fread(ev.data(), 16, ev.size(), f) != ev.size()) return 1; fclose(f);
+	fseek(f, 0, SEEK_END); ev.resize(size_t(ftell(f)) / 16); rewind(f); if (fread(ev.data(), 16, ev.size(), f) != ev.size()) return 1; fclose(f);
 	const int64_t end = ev.back().t; traced m(rom.data()); m.reset(); size_t next = 0; uint64_t taken = 0; clock_t t0 = clock();
 	std::vector<event> keep; for (auto &e : ev) (e.k == 'r' && e.a == 15 ? m.adc : keep).push_back(e);
 	ev.swap(keep);
@@ -65,6 +65,6 @@ int main(int c, char **v)
 		lag = std::max(lag, irq[next] - command); m.set_irq0(true); m.set_irq0(false); next++; taken++;
 	}
 	if (taken + 2 < asked.size()) { printf("%zu commands, %llu interrupts\n", asked.size(), (unsigned long long)taken); }
-	printf("%s: %s, %.1f s, %llu port accesses, %llu commands, taken up to %.1f us after they were sent; %.0f s\n", v[1], bad ? "DIFFERS" : "MATCH", m.time() / 8e6, (unsigned long long)accesses, (unsigned long long)taken, lag / 8.0, double(clock() - t0) / CLOCKS_PER_SEC);
+	printf("%s: %s, %.1f s, %llu port accesses, %llu commands, taken up to %.1f us after they were sent; %.2f s\n", v[1], bad ? "DIFFERS" : "MATCH", m.time() / 8e6, (unsigned long long)accesses, (unsigned long long)taken, lag / 8.0, double(clock() - t0) / CLOCKS_PER_SEC);
 	return bad;
 }

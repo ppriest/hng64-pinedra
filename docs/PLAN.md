@@ -161,7 +161,7 @@ upper half is only the sign; the TLB as a fixed table, with a slow path when it 
 - Plan: a fast V53A core with direct memory access, at 16 MHz as decided for the sound server; the L7A1045 in NEON; both in this program, with the mailbox in memory
   and output to `/dev/MrAudio`. The same steps took Gradius IV's 68000 sound board from 56.7% to 9.7% of CPU 1 **[B]**. Target: gate G2.
 - **The L7A1045 is taken as sound hardware, so on the ARM.** If G2 fails, its mixer can go into the FPGA's free space instead.
-- The I/O MCU's program runs in an interpreter, on CPU 0 with the VR4300: the game waits for its answers.
+- The I/O MCU's program runs in an interpreter, on CPU 0 with the VR4300: the game waits for its answers. Each instruction in ROM is decoded once (`src/io/tlcs870/tlcs870_fast.cpp`).
 
 ## What the FPGA loses, and what the space buys
 
@@ -253,7 +253,8 @@ For the recompiler, from the same windows (`bench/mix.c`):
 
 - The frame wait of `sams64` and `sams64_2` copies a pad record and reads the 3D status every round. One full period is interpreted; if it comes back
   to the same registers, counters apart, and wrote nothing that it read, the rest is skipped (`idle_rounds`, addresses in `src/machine/games.h`).
-  Instructions run in `sams64-play`: 412 K a frame before, 209 K after.
+  Instructions run in `sams64-play`: 412 K a frame before, 209 K after. The round is kept for the next slices, with its state at each pass, and is not interpreted again
+  while the registers, the memory, the code and the devices that it reads are as they were (`idle_again`; `IDLECHECK=1` with `bench/free_run` runs each such round and compares).
 - Simple wait loops are skipped to the next event. `fatfurwa`'s draws random numbers and is run, 55% of its instructions in the play window.
 - The interpreter still does what is rare: 0.4% of the instructions or less in any whole window.
 - Returns to C cost about 1,000 clocks each. Going between 32-bit and 64-bit blocks, `DMULT`, FP conversions from 64-bit integers, writes to Status and
@@ -366,6 +367,8 @@ One program has the VR4300, its board, the I/O MCU and the sound board in one or
 | By itself, only the inputs from MAME (`bench/free_run.sh`): 5,400 frames at 100 MHz, 2,600 at 50 | All seven sets boot and play. The model's tile memory equals the game's at every vblank |
 | Phase 0's checks on the changed code | 31 of 31 windows with the interpreter, 62 of 62 runs with the recompiler; 800,000 random cases of the VR4300's recompiler and 160,000 of the V33's |
 | I/O MCU against MAME's trace (`bench/check_mcu.cpp`) | All seven sets, 2,400 frames |
+| I/O MCU's fast interpreter against MAME's code (`bench/check_mcu_fast.cpp`) | Every address of the ROM on random states, 29 million cases |
+| Speed of `sams64_2` on the board, the ARM at 800 MHz, 73 s of attract mode and 93 s of play (`bench/perf_on_board.py`, `bench/perf_report.py`) | 99.5% and 99.8% of the arcade's; 89.4% and 87.5% with 0.2.0. `bench/time_port`, a recorded fight: 6.0 ms a frame, 14.9 before |
 | Start animation (`bench/test_splash.c`) | 71 pictures from the core's memories, tiles and registers are the ones drawn. 7.0 s, a picture a vblank; not with `PND_SPLASH=0`. The corner names the core, its clock and the runtime (`src/port/version.h`) |
 
 - **Taken from MAME in the gate's runs, and counted**: the instruction at which an interrupt is taken (MAME's come up to 12 clocks earlier than here), the clock at each

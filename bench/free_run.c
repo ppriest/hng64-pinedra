@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     mips_t *s = &sys->cpu; machine_t *m = &sys->m; s->ram = dyn_alloc_ram(); s->prg = words(load("roms", "prg.bin", 0), MIPS_PRG_SIZE); s->bios = words(load("roms", "bios.bin", 0), MIPS_BIOS_SIZE);
     system_config c = { .clock = mhz * 1000000, .sound_div = 2, .mcu_step = mcu * mhz, .mcu_idle = (mcu < 4000 ? 4000 : mcu) * mhz, .sound_step = sound * mhz, .command_wait = wait * mhz,
         .samples = load("snd", "samples.bin", 0), .mcu_rom = load("ref", "iomcu.bin", 0), .mcu_ahead = 50 * mhz };
-    mips_clocks = dyn_late = true; dyn_init(); memcpy(dyn_idle, game_idle, sizeof game_idle); s->shadow = shadow; dyn_reset(); system_init(sys, &c); if (getenv("NOSKIP")) s->skip_reads = 0;
+    mips_clocks = dyn_late = true; dyn_init(); memcpy(dyn_idle, game_idle, sizeof game_idle); s->shadow = shadow; dyn_reset(); system_init(sys, &c); if (getenv("NOSKIP")) s->skip_reads = 0, s->same_reads = 0; dyn_idle_check = getenv("IDLECHECK");
     m->io_board = !strcmp(set, "roadedge") || !strcmp(set, "xrally") ? 2 : !strcmp(set, "bbust2") ? 3 : 1; sys->run = dyn_run; sys->before_mcu = inputs;
     memcpy(m->nvram, load("ref", "nvram.bin", 0), sizeof m->nvram); system_reset(sys);
     if (!link_attach(model_open(), 0x40000, model_step)) return 1;
@@ -73,5 +73,5 @@ int main(int argc, char **argv) {
         send_stats.writes, send_stats.copies, send_stats.copied, (unsigned long long)model.lines, model.bad ? "; " : "", model.what);
     if (tiles_bad) printf("; tile memory differs at %u vblanks, first %u", tiles_bad, first_bad);
     for (int k = 0; k < KINDS; k++) { printf("\n    %-15s MAME ", k ? "sound commands" : "uploads"); for (int i = 0; i < PARTS; i++) printf(" %5llu", (unsigned long long)mame[k][i]); printf("\n    %-15s here ", ""); for (int i = 0; i < PARTS; i++) printf(" %5llu", (unsigned long long)here[k][i]); }
-    printf("\n"); return bad;
+    printf("\n    %u waits left out, %u instructions interpreted of %u M clocks\n", dyn_stats.idles, dyn_stats.interpreted, (unsigned)(m->now / 1000000)); return bad;
 }
