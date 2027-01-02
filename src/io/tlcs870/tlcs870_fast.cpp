@@ -188,10 +188,10 @@ void tlcs870_device::run_fast(int64_t t)
 	const auto until = [&]() INLINE { return std::min(t, std::min(m_tc2_at, m_sio_at)); };
 	const auto limit = [&](int64_t time) INLINE { left = int32_t(std::min<int64_t>(std::max<int64_t>(until() - time, 0), FAR - 1000)); end = time + left; };
 	const auto noted = [&]() INLINE { done = true; if (!look) { look = true; left -= FAR; } };
-	const auto rd = [&](uint32_t at, int pins) INLINE -> uint32_t
+	const auto rd = [&](uint32_t at, int pins) INLINE  // GCC 10 takes no return type after an attribute: the casts
 	{
-		if (__builtin_expect(at - 0x40 < 0x200, 1)) return ram[at];
-		if (at - 0xc000 < 0x4000) return m_rom[at];
+		if (__builtin_expect(at - 0x40 < 0x200, 1)) return uint32_t(ram[at]);
+		if (at - 0xc000 < 0x4000) return uint32_t(m_rom[at]);
 		const uint32_t x = fast_sfr_r(at, pins, now(), f); if (x & 0x100) noted();
 		return x & 0xff;
 	};
@@ -201,17 +201,17 @@ void tlcs870_device::run_fast(int64_t t)
 		at &= 0xffff; if (__builtin_expect(at - 0x40 < 0x200 || at - 0xf80 < 0x80, 1)) { put(at, x); return; }
 		if (fast_sfr_w(at, x, now(), f)) { noted(); r = m_intram + m_RBS * 8; }
 	};
-	const auto address = [&]() INLINE -> uint32_t
+	const auto address = [&]() INLINE
 	{
 		uint32_t x;
 		switch (o->mode)
 		{
-		case MODE_X: return o->x;
-		case MODE_HL: return half(r, REG_HL);
-		case 1: return uint16_t(o->extra + r[REG_A]);
-		case 2: return half(r, REG_DE);
-		case 4: return uint16_t(half(r, REG_HL) + o->x);
-		case 5: return uint16_t(half(r, REG_HL) + r[REG_C]);
+		case MODE_X: return uint32_t(o->x);
+		case MODE_HL: return uint32_t(half(r, REG_HL));
+		case 1: return uint32_t(uint16_t(o->extra + r[REG_A]));
+		case 2: return uint32_t(half(r, REG_DE));
+		case 4: return uint32_t(uint16_t(half(r, REG_HL) + o->x));
+		case 5: return uint32_t(uint16_t(half(r, REG_HL) + r[REG_C]));
 		case 6: x = half(r, REG_HL); half(r, REG_HL, x + 1); return x;
 		default: x = uint16_t(half(r, REG_HL) - 1); half(r, REG_HL, x); return x;
 		}
